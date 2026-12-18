@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createGame, apply, toRecord, ACTIONS } from '../src/engine.js';
 import { playerStats, statsPeriods, createReset, undoReset, statsSince, reassignPlayer } from '../src/stats.js';
 
-const CODE = { s: ACTIONS.SCORE, f: ACTIONS.FOUL, t: ACTIONS.TURN, F: ACTIONS.FINISH, e: ACTIONS.END };
+const CODE = { s: ACTIONS.SCORE, d: ACTIONS.SCORE2, m: ACTIONS.MINUS, t: ACTIONS.TURN, F: ACTIONS.FINISH, e: ACTIONS.END };
 const play = (game, seq) => [...seq.replace(/\s/g, '')].reduce((g, c) => apply(g, CODE[c]), game);
 
 const A = { id: 'a', name: '김선수', target: 3 };
@@ -102,9 +102,10 @@ test('경기 후 선수 재지정 → 두 선수 통계 모두 다시 계산', (
   assert.equal(r1.players[0].playerId, 'a'); // 원본은 그대로
 });
 
-test('파울 수와 경기당 파울', () => {
-  // A 파울(-1, 차례 넘어감) → B 공타 → A 4점 연속(누적 3점, 목표 도달)
-  const r = record('f1', '2026-06-01T10:00:00Z', 'f t ssss');
+test('예전 기록의 파울 수와 경기당 파울도 그대로 집계', () => {
+  // 예전 버전에서 저장된 경기: A 파울(-1, 차례 넘어감) → B 공타 → A 4점 연속(누적 3점, 목표 도달)
+  const g = createGame({ mode: 'match', discipline: '3c', players: [A, B] });
+  const r = toRecord({ ...g, actions: ['foul', 'turn', 'score', 'score', 'score', 'score'] }, { id: 'f1', date: '2026-06-01T10:00:00Z' });
   const st = playerStats([r], [], { playerId: 'a', discipline: '3c' });
   assert.equal(st.fouls, 1);
   assert.equal(st.foulsPerGame, 1);

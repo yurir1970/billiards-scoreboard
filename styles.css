@@ -54,7 +54,15 @@ button { font: inherit; color: inherit; touch-action: manipulation; cursor: poin
 input, select, textarea { font: inherit; color: inherit; user-select: text; -webkit-user-select: text; }
 
 /* ── 상단 줄 ─────────────────────────── */
-.topbar { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.topbar { display: flex; align-items: center; gap: 10px; min-height: 40px; position: relative; }
+/* 경기 시간: 위 줄 가운데 */
+.game-clock { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 7px;
+  font-weight: 700; font-size: clamp(16px, 3vmin, 22px); font-variant-numeric: tabular-nums; pointer-events: none; }
+.game-clock i { width: 8px; height: 8px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 8px var(--lime); animation: blink 2s infinite; }
+.game-clock.stopped i { background: var(--muted); box-shadow: none; animation: none; }
+@keyframes blink { 50% { opacity: .25; } }
+/* 폭이 좁은 세로 화면은 가운데 고정 대신 이닝 옆에 이어서(글자가 겹치지 않게) */
+@media (max-width: 560px) { .game-clock { position: static; transform: none; font-size: 16px; } }
 .badge { padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 15px; box-shadow: var(--shine); }
 .badge.lime { background: var(--lime); border-color: transparent; color: #142300; }
 .topbar .spacer { flex: 1; }
@@ -96,27 +104,43 @@ input, select, textarea { font: inherit; color: inherit; user-select: text; -web
 .turn-tag { margin-left: auto; color: #142300; background: var(--lime); border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 700; white-space: nowrap; }
 
 .player-main { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; line-height: 1; }
-.remaining-label { color: var(--muted); font-size: clamp(12px, 2vmin, 16px); margin-bottom: .3em; }
+.remaining-label { color: var(--muted); font-size: clamp(24px, 4vmin, 32px); font-weight: 600; margin-bottom: .2em; white-space: nowrap; }
 .remaining { font-weight: 800; font-variant-numeric: tabular-nums; font-size: var(--big); letter-spacing: -0.03em; }
 .player.current .remaining { color: #fff; text-shadow: 0 0 30px rgba(190, 242, 100, .25); }
 .player:not(.current) .remaining { color: rgba(255, 255, 255, .42); }
-.finishing-tag, .run { margin-top: .4em; color: var(--lime-text); font-weight: 700; font-size: clamp(14px, 2.6vmin, 22px); }
-.run { min-height: 1.2em; }
+.finishing-tag { margin-top: .4em; color: var(--lime-text); font-weight: 700; font-size: clamp(14px, 2.6vmin, 22px); }
+.player-main { position: relative; }
+/* 이번 차례 점수: 칸 오른쪽 아래 작은 상자, 누르면 −1 */
+.turn-run { position: absolute; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  min-width: 64px; padding: 6px 10px; border-radius: 8px; line-height: 1;
+  background: rgba(163, 230, 53, .14); border: 1px solid rgba(190, 242, 100, .55); color: var(--lime-text); }
+.turn-run span { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.turn-run b { font-size: clamp(20px, 4vmin, 30px); font-variant-numeric: tabular-nums; }
+.turn-run:active:not(.empty) { transform: scale(.94); background: rgba(248, 113, 113, .25); border-color: var(--red); }
+.turn-run.empty { opacity: .55; }
+/* 2명 경기 오른쪽 선수: 이름·목표를 오른쪽 끝에 */
+.player.right .player-head { flex-direction: row-reverse; }
+.player.right .turn-tag { margin-left: 0; margin-right: auto; }
+/* 다음 차례 선수 칸: 누르면 차례 넘기기 */
+.player.next.tappable:active { transform: scale(.985); background: rgba(255, 255, 255, .1); }
 
 /* 숫자 칸: 자리를 고정해 칸이 사라져도 위치가 바뀌지 않음(리뷰 불만 반영) */
-.player-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; text-align: center; }
-/* 3~4명이면 칸이 좁아 에버를 맨 위 넓은 칸에, 나머지 4개를 아래 줄에 */
-.players[style*="--n:3"] .player-stats, .players[style*="--n:4"] .player-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.player-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; text-align: center; }
+/* 3~4명이면 칸이 좁아 에버를 맨 위 넓은 칸에, 나머지 3개를 아래 줄에 */
+.players[style*="--n:3"] .player-stats, .players[style*="--n:4"] .player-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .players[style*="--n:3"] .stat.avg, .players[style*="--n:4"] .stat.avg { grid-column: 1 / -1; order: -1; }
 .stat { border-radius: 6px; padding: 6px 2px; box-shadow: var(--shine); }
 .stat b { display: block; font-size: clamp(14px, 2.6vmin, 22px); font-variant-numeric: tabular-nums; }
 .stat span { display: block; color: var(--muted); font-size: clamp(10px, 1.6vmin, 13px); margin-top: 2px; white-space: nowrap; }
 
 /* ── 아래 버튼 ───────────────────────── */
-.controls { display: grid; grid-template-columns: 2.2fr 1fr 1.4fr 1fr; gap: 10px; }
+.controls { display: grid; grid-template-columns: 1.5fr 1.2fr 1fr 1.4fr 1fr; gap: 10px; }
+.controls.finishing { grid-template-columns: 2.7fr 1fr 1.4fr 1fr; }
 @media (orientation: portrait) {
-  .controls { grid-template-columns: repeat(3, 1fr); }
-  .ctrl.score, .ctrl.finish { grid-column: 1 / -1; }
+  .controls { grid-template-columns: repeat(6, 1fr); }
+  .controls .ctrl.score, .controls .ctrl.score2, .controls .ctrl.minus { grid-column: span 2; }
+  .controls .ctrl.turn, .controls .ctrl.undo { grid-column: span 3; }
+  .controls.finishing .ctrl.finish { grid-column: span 4; }
 }
 .ctrl {
   border-radius: var(--radius);
@@ -135,7 +159,11 @@ input, select, textarea { font: inherit; color: inherit; user-select: text; -web
 }
 .ctrl.score:active:not(:disabled) { background: #a3e635; }
 .ctrl.finish { background: linear-gradient(180deg, #84cc16, #65a30d); color: #fff; border-color: rgba(255, 255, 255, .3); }
-.ctrl.foul { color: var(--red); }
+/* + 버튼은 라임(더하기), − 버튼은 빨강(빼기) */
+.ctrl.plus { font-size: clamp(24px, 5vmin, 40px); font-variant-numeric: tabular-nums; }
+.ctrl.score2 { background: rgba(163, 230, 53, .2); border-color: rgba(190, 242, 100, .7); color: var(--lime-text); }
+.ctrl.minus { font-size: clamp(24px, 5vmin, 40px); color: #fca5a5; background: rgba(239, 68, 68, .14); border-color: rgba(248, 113, 113, .6); }
+.ctrl.minus:active:not(:disabled) { background: rgba(239, 68, 68, .3); }
 .ctrl.turn { background: var(--glass-2); }
 .ctrl small { font-size: .6em; font-weight: 500; opacity: .85; }
 
@@ -245,8 +273,11 @@ select option { background: #1c1c1e; color: var(--ink); }
 @media (orientation: landscape) and (max-height: 500px) {
   .players[style*="--n:3"] .player, .players[style*="--n:4"] .player { padding: 8px 10px; }
   .players[style*="--n:3"] .turn-tag.now, .players[style*="--n:4"] .turn-tag.now { display: none; }
-  .players[style*="--n:3"] .remaining-label, .players[style*="--n:4"] .remaining-label { font-size: 12px; white-space: nowrap; }
-  .players[style*="--n:3"] .remaining, .players[style*="--n:4"] .remaining { font-size: min(24vmin, 12vw); }
+  .players[style*="--n:3"] .remaining-label, .players[style*="--n:4"] .remaining-label { font-size: 18px; }
+  .players[style*="--n:3"] .remaining, .players[style*="--n:4"] .remaining { font-size: min(22vmin, 11vw); }
+  .players[style*="--n:3"] .turn-run, .players[style*="--n:4"] .turn-run { min-width: 48px; padding: 3px 6px; }
+  .players[style*="--n:3"] .turn-run b, .players[style*="--n:4"] .turn-run b { font-size: 18px; }
+  .players[style*="--n:3"] .turn-run span, .players[style*="--n:4"] .turn-run span { font-size: 9px; }
   .players[style*="--n:3"] .run, .players[style*="--n:4"] .run,
   .players[style*="--n:3"] .finishing-tag, .players[style*="--n:4"] .finishing-tag { font-size: 14px; margin-top: .2em; }
   .players[style*="--n:3"] .player-stats, .players[style*="--n:4"] .player-stats { gap: 4px; }
@@ -269,10 +300,12 @@ select option { background: #1c1c1e; color: var(--ink); }
   .players[style*="--n:3"] .player-head, .players[style*="--n:4"] .player-head { grid-area: head; }
   .players[style*="--n:3"] .player-main, .players[style*="--n:4"] .player-main { grid-area: main; align-items: flex-end; min-width: 30%; }
   .players[style*="--n:3"] .remaining, .players[style*="--n:4"] .remaining { font-size: min(12vh, 24vw); }
-  .players[style*="--n:3"] .remaining-label, .players[style*="--n:4"] .remaining-label { font-size: 12px; white-space: nowrap; }
+  .players[style*="--n:3"] .remaining-label, .players[style*="--n:4"] .remaining-label { font-size: 18px; }
+  .players[style*="--n:3"] .turn-run, .players[style*="--n:4"] .turn-run { position: static; margin-top: 4px; flex-direction: row; gap: 6px; padding: 3px 8px; min-width: 0; }
+  .players[style*="--n:3"] .turn-run b, .players[style*="--n:4"] .turn-run b { font-size: 16px; }
   .players[style*="--n:3"] .run, .players[style*="--n:4"] .run,
   .players[style*="--n:3"] .finishing-tag, .players[style*="--n:4"] .finishing-tag { font-size: 13px; margin-top: .15em; min-height: 0; }
-  .players[style*="--n:3"] .player-stats, .players[style*="--n:4"] .player-stats { grid-area: stats; align-self: end; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+  .players[style*="--n:3"] .player-stats, .players[style*="--n:4"] .player-stats { grid-area: stats; align-self: end; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
   .players[style*="--n:3"] .stat.avg, .players[style*="--n:4"] .stat.avg { grid-column: auto; order: 0; }
   .players[style*="--n:3"] .stat, .players[style*="--n:4"] .stat { padding: 3px 0; border-radius: 5px; }
   .players[style*="--n:3"] .stat b, .players[style*="--n:4"] .stat b { font-size: 12px; }

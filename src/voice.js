@@ -11,9 +11,9 @@ export const DEFAULT_VOICE = {
   score: true, // 득점 "3점"
   left: true, // 남은 점수 "5점 남았습니다"
   turn: true, // 차례 "홍길동 선수 차례입니다"
-  foul: true, // "파울, 1점 감점"
+  foul: true, // "파울, 1점 감점" (예전 기록 호환용, 지금은 파울 버튼 없음)
   status: true, // 마무리·마지막 이닝·경기 종료·연습 결과
-  undo: true, // "취소"
+  undo: true, // 되돌리기·-1점 때 "취소"
   names: true, // 차례·승리 때 선수 이름을 휴대폰 음성으로 부르기
   ttsVoice: null, // 고른 휴대폰 음성 이름(null = 한국어 기본)
 };
@@ -38,6 +38,7 @@ export function announce(state, action, settings = DEFAULT_VOICE) {
   for (const e of state.events) {
     if (e.type === 'score') say(v.score, e.run >= 1 && e.run <= MAX_NUMBER ? { file: `run_${e.run}` } : null);
     if (e.type === 'foul') say(v.foul, { file: 'foul' });
+    if (e.type === 'minus') say(v.undo, { file: 'undo' });
     if (e.type === 'finishing') say(v.status, { file: 'finishing' });
     if (e.type === 'finish') say(v.status, { file: 'finish_ok' });
   }

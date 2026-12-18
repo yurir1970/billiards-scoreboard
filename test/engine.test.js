@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, apply, undo, computeState, toRecord, allowedActions, ACTIONS } from '../src/engine.js';
 
-// 동작 약어: s 득점, f 파울, t 차례 넘기기, F 마무리 성공, e 중도 종료
-const CODE = { s: ACTIONS.SCORE, f: ACTIONS.FOUL, t: ACTIONS.TURN, F: ACTIONS.FINISH, e: ACTIONS.END };
+// 동작 약어: s 득점 +1, d 득점 +2, m 이번 차례 -1, t 차례 넘기기, F 마무리 성공, e 중도 종료
+const CODE = { s: ACTIONS.SCORE, d: ACTIONS.SCORE2, m: ACTIONS.MINUS, t: ACTIONS.TURN, F: ACTIONS.FINISH, e: ACTIONS.END };
 const play = (game, seq) => [...seq.replace(/\s/g, '')].reduce((g, c) => apply(g, CODE[c]), game);
 
 const A = { id: 'a', name: '김선수', target: 3 };
@@ -52,28 +52,35 @@ test('3구: 목표 점수에 닿으면 바로 승리(후구 없음)', () => {
   assert.throws(() => apply(g, ACTIONS.SCORE), /할 수 없습니다/);
 });
 
-test('파울: 1점 감점, 파울 수 기록, 차례 자동 넘김', () => {
-  const g = play(match(), 'ss f');
-  const s = computeState(g);
+test('+2점: 점수·이번 차례·하이런에 2점씩', () => {
+  const g = play(match({ players: [{ ...A, target: 10 }, B] }), 'ds');
+  const p = computeState(g).players[0];
+  assert.equal(p.score, 3);
+  assert.equal(p.run, 3);
+  assert.equal(p.highRun, 3);
+  assert.deepEqual(computeState(g).events, [{ type: 'score', run: 3, points: 1 }]);
+});
+
+test('-1점: 이번 차례에 얻은 점수만 바로잡고, 하이런도 다시 계산', () => {
+  const g0 = match({ players: [{ ...A, target: 10 }, B] });
+  assert.ok(!allowedActions(computeState(g0)).includes(ACTIONS.MINUS)); // 이번 차례 0점이면 못 뺌
+  const g = play(g0, 'sssm');
+  const p = computeState(g).players[0];
+  assert.equal(p.score, 2);
+  assert.equal(p.run, 2);
+  assert.equal(p.highRun, 2);
+  assert.deepEqual(p.inningScores, [2]);
+  // 차례를 넘기면 다음 사람은 0점부터라 -1 불가
+  assert.ok(!allowedActions(computeState(apply(g, ACTIONS.TURN))).includes(ACTIONS.MINUS));
+});
+
+test('파울 버튼 없음(PBA 룰), 예전에 저장된 파울 기록은 그대로 계산', () => {
+  assert.throws(() => apply(match(), ACTIONS.FOUL), /할 수 없습니다/);
+  const old = { ...match(), actions: [ACTIONS.SCORE, ACTIONS.SCORE, ACTIONS.FOUL] };
+  const s = computeState(old);
   assert.equal(s.players[0].score, 1);
   assert.equal(s.players[0].fouls, 1);
-  assert.deepEqual(s.players[0].inningScores, [1]);
-  assert.equal(s.players[0].highRun, 2);
   assert.equal(s.current, 1);
-});
-
-test('파울 후 차례 유지 옵션', () => {
-  const g = play(match({ options: { foulEndsTurn: false } }), 'f');
-  assert.equal(computeState(g).current, 0);
-});
-
-test('리뷰 버그 재현 방지: 파울 뒤에도 이닝이 계속 세어져 에버리지가 부풀지 않음', () => {
-  const g = play(match({ players: [{ ...A, target: 50 }, { ...B, target: 50 }] }), 'f t sst t ss t t');
-  const a = computeState(g).players[0];
-  // A의 이닝: 1(파울) 2(2점) 3(2점) 4(진행 중) → 점수 3, 이닝 4
-  assert.equal(a.score, 3);
-  assert.equal(a.innings, 4);
-  assert.equal(a.average, 0.75);
 });
 
 test('되돌리기: 동작 하나씩 취소, 경기 종료도 취소 가능', () => {
@@ -84,12 +91,10 @@ test('되돌리기: 동작 하나씩 취소, 경기 종료도 취소 가능', ()
   assert.equal(s.over, false);
   assert.equal(s.players[0].score, 2);
   assert.equal(undo(match()).actions.length, 0);
-  // 파울(자동 차례 넘김)도 한 번에 취소
-  const f = undo(play(match(), 's f'));
-  const sf = computeState(f);
-  assert.equal(sf.players[0].score, 1);
-  assert.equal(sf.players[0].fouls, 0);
-  assert.equal(sf.current, 0);
+  // 차례 넘기기도 한 번에 취소
+  const t = computeState(undo(play(match(), 's t')));
+  assert.equal(t.players[0].score, 1);
+  assert.equal(t.current, 0);
 });
 
 test('4구 마무리 3쿠션: 목표 도달 후 마무리 성공해야 승리', () => {
@@ -98,7 +103,7 @@ test('4구 마무리 3쿠션: 목표 도달 후 마무리 성공해야 승리', 
   let s = computeState(g);
   assert.equal(s.over, false);
   assert.equal(s.players[0].finishing, true);
-  assert.deepEqual(allowedActions(s), [ACTIONS.FINISH, ACTIONS.TURN, ACTIONS.FOUL, ACTIONS.END]);
+  assert.deepEqual(allowedActions(s), [ACTIONS.FINISH, ACTIONS.MINUS, ACTIONS.TURN, ACTIONS.END]);
   assert.throws(() => apply(g, ACTIONS.SCORE), /할 수 없습니다/);
   // 마무리 실패 → 상대 차례 → 다시 내 차례에 성공
   g = play(g, 't t F');
@@ -108,8 +113,8 @@ test('4구 마무리 3쿠션: 목표 도달 후 마무리 성공해야 승리', 
   assert.deepEqual(s.winnerIds, ['a']);
 });
 
-test('4구 마무리 중 파울하면 목표 아래로 내려가 마무리 상태 해제', () => {
-  const g = play(createGame({ mode: 'match', discipline: '4b', players: [A, B] }), 'sss f');
+test('4구 마무리 중 -1로 바로잡으면 목표 아래로 내려가 마무리 상태 해제', () => {
+  const g = play(createGame({ mode: 'match', discipline: '4b', players: [A, B] }), 'sss m');
   const a = computeState(g).players[0];
   assert.equal(a.score, 2);
   assert.equal(a.finishing, false);

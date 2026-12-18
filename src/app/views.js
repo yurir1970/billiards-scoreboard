@@ -10,6 +10,19 @@ export function esc(text) {
   return String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 const avg3 = (n) => (Number.isFinite(n) ? n.toFixed(3) : '0.000');
+/** 경기 시간: 시작부터 끝날 때까지 흐른 초. 예전 버전에서 시작한 경기는 시작 시각이 없어 null */
+export function gameSeconds(cur) {
+  if (!cur?.startedAt) return null;
+  return Math.max(0, Math.floor(((cur.endedAt ?? Date.now()) - cur.startedAt) / 1000));
+}
+/** 초 → "12:05" 또는 "1:02:05" */
+export function fmtClock(secs) {
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const sec = String(secs % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
 export function fmtDate(iso, withTime = true) {
   const d = new Date(iso);
   const p = (n) => String(n).padStart(2, '0');
@@ -128,7 +141,6 @@ export function setupView(st) {
         </div>
         ${su.inningLimit ? `<div class="field"><span>이닝 제한에 닿으면</span>${seg('inningLimitResult', su.inningLimitResult, [['rate', '달성률 높은 쪽 승'], ['draw', '무승부']])}</div>` : ''}
         ${su.discipline === '4b' ? `<div class="field"><span>4구 마무리</span>${seg('finish3c', su.finish3c, [[true, '마무리 3쿠션 사용'], [false, '사용 안 함']])}</div>` : ''}
-        <div class="field"><span>파울하면</span>${seg('foulEndsTurn', su.foulEndsTurn, [[true, '1점 감점 + 차례 넘김'], [false, '1점 감점만']])}</div>
       </div>
       ${problems.length ? `<div class="warn">${problems.map(esc).join('<br>')}</div>` : ''}
       <button class="btn primary wide" data-do="start-match" ${problems.length ? 'disabled' : ''}>경기 시작</button>
@@ -217,24 +229,28 @@ export function boardView(st) {
   const big = `min(${n > 2 ? 16 : 24}vmin, ${Math.round((26 / Math.max(n, 2)) * 2)}vw)`;
   const lim = s.mode === 'practice' ? game.practice.targetInnings : game.options.inningLimit;
   const inning = s.mode === 'practice' ? s.players[0].innings : s.inning;
+  const secs = gameSeconds(st.current);
+  const can = (a) => (allowed.includes(a) ? '' : 'disabled');
 
   return `
     <header class="topbar">
       <span class="badge lime">${DISC_NAME[s.discipline]}</span>
       <span class="badge">${s.mode === 'practice' ? '1인 연습' : `${n}명 경기`}</span>
       <span class="inning">${inning}이닝${lim ? `<small>/ ${lim}</small>` : ''}</span>
+      ${secs !== null ? `<span class="game-clock ${s.over ? 'stopped' : ''}" aria-label="경기 시간"><i></i><b id="game-clock">${fmtClock(secs)}</b></span>` : ''}
       <span class="spacer"></span>
       <button class="icon-btn" data-do="menu">메뉴</button>
     </header>
     ${s.mode === 'practice'
       ? `<section class="practice players" style="--n:1; --big:min(30vmin, 24vw)">${playerCard(st, s, s.players[0], 0)}${practicePanel(st, game, s)}</section>`
       : `<section class="players" style="--n:${n}; --big:${big}">${s.players.map((pl, i) => playerCard(st, s, pl, i)).join('')}</section>`}
-    <footer class="controls">
+    <footer class="controls ${cur.finishing ? 'finishing' : ''}">
       ${cur.finishing
-        ? `<button class="ctrl finish" data-do="act" data-a="finish" ${allowed.includes(ACTIONS.FINISH) ? '' : 'disabled'}>마무리 성공</button>`
-        : `<button class="ctrl score" data-do="act" data-a="score" ${allowed.includes(ACTIONS.SCORE) ? '' : 'disabled'}>득점 <small>+1</small></button>`}
-      <button class="ctrl foul" data-do="act" data-a="foul" ${allowed.includes(ACTIONS.FOUL) ? '' : 'disabled'}>파울 <small>−1</small></button>
-      <button class="ctrl turn" data-do="act" data-a="turn" ${allowed.includes(ACTIONS.TURN) ? '' : 'disabled'}>${s.mode === 'practice' ? '이닝 끝' : '차례 넘기기'}</button>
+        ? `<button class="ctrl finish" data-do="act" data-a="finish" ${can(ACTIONS.FINISH)}>마무리 성공</button>`
+        : `<button class="ctrl score plus" data-do="act" data-a="score" ${can(ACTIONS.SCORE)} aria-label="득점 1점">+1</button>
+           <button class="ctrl score2 plus" data-do="act" data-a="score2" ${can(ACTIONS.SCORE2)} aria-label="득점 2점">+2</button>`}
+      <button class="ctrl minus" data-do="act" data-a="minus" ${can(ACTIONS.MINUS)} aria-label="이번 차례 1점 빼기">−1</button>
+      <button class="ctrl turn" data-do="act" data-a="turn" ${can(ACTIONS.TURN)}>${s.mode === 'practice' ? '이닝 끝' : '차례 넘기기'}</button>
       <button class="ctrl undo" data-do="undo" ${game.actions.length ? '' : 'disabled'}>되돌리기</button>
     </footer>
     ${s.over ? gameOverSheet(st, s) : ''}
@@ -249,10 +265,15 @@ function playerCard(st, s, pl, i) {
   // 연습은 오른쪽 패널에 연습 누적을 따로 보여 주므로 여기선 경기 누적을 생략
   const cum = s.mode === 'practice' ? null : pl.guest ? '게스트' : `누적 ${avg3(cumAverage(st, pl.id, s.discipline))}`;
   const sub = [hasTarget ? `남은 ${pl.remaining}` : null, cum].filter(Boolean).join(' · ');
-  // 지금 차례인 선수 칸은 눌러도 득점 +1 (마무리 3쿠션 중에는 실수 방지로 아래 버튼만)
-  const tappable = isCur && !pl.finishing;
+  // 칸 누르기: 지금 차례 칸은 득점 +1(마무리 3쿠션 중에는 실수 방지로 아래 버튼만),
+  // 다음 차례 선수 칸은 '차례 넘기기'(공격이 끝나면 상대 칸을 눌러 넘김)
+  const n = s.players.length;
+  const isNext = !s.over && s.mode === 'match' && i === (s.current + 1) % n;
+  const tap = isCur && !pl.finishing ? ['score', '눌러서 득점 +1'] : isNext ? ['turn', '눌러서 이 선수에게 차례 넘기기'] : null;
+  // 2명 경기의 오른쪽 선수는 이름·목표를 칸 오른쪽에 붙임
+  const right = s.mode === 'match' && n === 2 && i === 1;
   return `
-    <article class="player ${isCur ? 'current' : ''} ${isWinner ? 'winner' : ''} ${tappable ? 'tappable' : ''}" ${tappable ? 'data-do="act" data-a="score" aria-label="눌러서 득점 +1"' : ''}>
+    <article class="player ${isCur ? 'current' : ''} ${isWinner ? 'winner' : ''} ${tap ? 'tappable' : ''} ${isNext ? 'next' : ''} ${right ? 'right' : ''}" ${tap ? `data-do="act" data-a="${tap[0]}" aria-label="${tap[1]}"` : ''}>
       <div class="player-head">
         <span class="player-name">${esc(pl.name)}</span>
         ${hasTarget ? `<span class="player-target">목표 ${pl.target}</span>` : ''}
@@ -262,10 +283,11 @@ function playerCard(st, s, pl, i) {
       <div class="player-main">
         <span class="remaining-label">${sub}</span>
         <span class="remaining">${pl.score}</span>
-        ${pl.finishing ? '<span class="finishing-tag">마무리 3쿠션</span>' : `<span class="run">${isCur && last !== 0 ? `이번 차례 ${last > 0 ? '+' : ''}${last}` : ''}</span>`}
+        ${pl.finishing ? '<span class="finishing-tag">마무리 3쿠션</span>' : ''}
+        ${isCur ? `<button class="turn-run ${pl.run > 0 ? '' : 'empty'}" data-do="act" data-a="minus" aria-label="이번 차례 ${pl.run}점, 누르면 1점 빼기"><span>이번 차례</span><b>${pl.run}</b></button>` : ''}
       </div>
       <div class="player-stats">
-        ${stat(pl.score, '점수')}${stat(pl.innings, '이닝')}${stat(avg3(pl.average), '에버', 'avg')}${stat(pl.highRun, '하이런')}${stat(pl.fouls, '파울')}
+        ${stat(pl.score, '점수')}${stat(pl.innings, '이닝')}${stat(avg3(pl.average), '에버', 'avg')}${stat(pl.highRun, '하이런')}
       </div>
     </article>`;
 }
@@ -351,8 +373,8 @@ function gameOverSheet(st, s) {
         <h2>${title}</h2>
         <p>${reason}</p>
         ${s.mode === 'practice' ? practiceResult(st, s) : `<table>
-          <tr><th>선수</th><th>점수</th><th>이닝</th><th>에버</th><th>하이런</th><th>파울</th></tr>
-          ${s.players.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.score}</td><td>${x.innings}</td><td>${avg3(x.average)}</td><td>${x.highRun}</td><td>${x.fouls}</td></tr>`).join('')}
+          <tr><th>선수</th><th>점수</th><th>이닝</th><th>에버</th><th>하이런</th></tr>
+          ${s.players.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.score}</td><td>${x.innings}</td><td>${avg3(x.average)}</td><td>${x.highRun}</td></tr>`).join('')}
         </table>`}
         ${s.status === 'abandoned' ? `<label class="check"><input type="checkbox" data-ch="include" ${st.includeAbandoned ? 'checked' : ''}> 통계에 포함</label>` : ''}
         <div class="row">
@@ -402,12 +424,12 @@ export function recordView(st) {
           <span class="tag">${r.mode === 'practice' ? '연습' : '경기'}</span>
           ${r.status === 'abandoned' ? '<span class="tag red">미완료</span>' : ''}
           ${r.includeInStats === false ? '<span class="tag">통계 제외</span>' : ''}
-          <span class="muted">${fmtDate(r.date)}</span>
+          <span class="muted">${fmtDate(r.date)}${r.durationSec ? ` · 경기 시간 ${fmtClock(r.durationSec)}` : ''}</span>
         </div>
         ${r.mode === 'practice' && r.practice ? `<div class="muted">목표: ${r.practice.targetInnings ? `${r.practice.targetInnings}이닝 안에 ` : ''}${r.practice.targetScore ? `${r.practice.targetScore}점` : '없음'} · ${r.practiceSuccess === true ? '성공' : r.practiceSuccess === false ? '실패' : '판정 없음'}</div>` : ''}
         <div class="tbl-wrap"><table class="tbl">
-          <tr><th>선수</th><th>결과</th><th>점수</th><th>이닝</th><th>에버</th><th>하이런</th><th>파울</th></tr>
-          ${r.players.map((p) => `<tr><td>${esc(p.name)}${p.guest ? ' <span class="tag">게스트</span>' : ''}</td><td>${RESULT_NAME[p.result] ?? '-'}</td><td>${p.score}${p.target ? `<span class="muted small">/${p.target}</span>` : ''}</td><td>${p.innings}</td><td>${avg3(average(p.score, p.innings))}</td><td>${p.highRun}</td><td>${p.fouls}</td></tr>`).join('')}
+          <tr><th>선수</th><th>결과</th><th>점수</th><th>이닝</th><th>에버</th><th>하이런</th></tr>
+          ${r.players.map((p) => `<tr><td>${esc(p.name)}${p.guest ? ' <span class="tag">게스트</span>' : ''}</td><td>${RESULT_NAME[p.result] ?? '-'}</td><td>${p.score}${p.target ? `<span class="muted small">/${p.target}</span>` : ''}</td><td>${p.innings}</td><td>${avg3(average(p.score, p.innings))}</td><td>${p.highRun}</td></tr>`).join('')}
         </table></div>
       </div>
       <div class="card">
@@ -492,7 +514,7 @@ export function statsView(st) {
         ${q.mode === 'match'
           ? `<div class="tile"><b>${s.wins}승 ${s.losses}패${s.draws ? ` ${s.draws}무` : ''}</b><span>${s.games}경기</span></div>`
           : `<div class="tile"><b>${s.practiceSuccesses}/${s.practiceJudged}</b><span>목표 성공</span></div>`}
-        <div class="tile"><b>${s.foulsPerGame.toFixed(1)}</b><span>${q.mode === 'match' ? '경기' : '연습'}당 파울</span></div>
+        <div class="tile"><b>${s.innings}</b><span>총 이닝</span></div>
       </div>
       <div class="card chart">
         <h2>${q.mode === 'match' ? '경기' : '연습'}별 에버리지</h2>
@@ -602,9 +624,8 @@ export function settingsView(st) {
     ['score', '득점', '"3점"'],
     ['left', '남은 점수', '"5점 남았습니다" (차례를 받을 때)'],
     ['turn', '차례', '"홍길동 선수 차례입니다"'],
-    ['foul', '파울', '"파울, 1점 감점"'],
     ['status', '경기 상황', '마무리 3쿠션, 마지막 이닝, 경기 종료, 연습 결과'],
-    ['undo', '되돌리기', '"취소"'],
+    ['undo', '되돌리기·−1', '"취소"'],
   ];
   const check = (k, label, desc) => `
     <label class="toggle-row"><input type="checkbox" data-ch="voice-flag" data-k="${k}" ${v[k] ? 'checked' : ''} ${v.enabled ? '' : 'disabled'}>

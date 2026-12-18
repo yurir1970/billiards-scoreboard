@@ -150,7 +150,7 @@ async function startPractice() {
 }
 
 async function beginGame(game, { replace = false } = {}) {
-  st.current = { id: newId('r'), game };
+  st.current = { id: newId('r'), game, startedAt: Date.now(), endedAt: null };
   st.includeAbandoned = true;
   st.showMenu = false;
   await saveCurrent();
@@ -173,8 +173,10 @@ function act(action) {
   } catch {
     return; // 지금 누를 수 없는 버튼이면 무시
   }
-  if (navigator.vibrate) navigator.vibrate(action === ACTIONS.FOUL ? [30, 40, 30] : 25);
-  speaker.speak(announce(computeState(st.current.game), action, st.voice));
+  const s = computeState(st.current.game);
+  if (s.over && !st.current.endedAt) st.current = { ...st.current, endedAt: Date.now() }; // 경기 시간 멈춤
+  if (navigator.vibrate) navigator.vibrate(action === ACTIONS.MINUS ? [30, 40, 30] : 25);
+  speaker.speak(announce(s, action, st.voice));
   st.showMenu = false;
   saveCurrent();
   render();
@@ -183,6 +185,7 @@ function act(action) {
 function doUndo() {
   if (!st.current?.game.actions.length) return;
   st.current = { ...st.current, game: undo(st.current.game) };
+  if (!computeState(st.current.game).over) st.current = { ...st.current, endedAt: null }; // 종료를 취소하면 시계 다시 감
   speaker.speak(announce(computeState(st.current.game), 'undo', st.voice));
   saveCurrent();
   render();
@@ -192,6 +195,8 @@ async function saveGame({ again = false } = {}) {
   const { id, game } = st.current;
   const s = computeState(game);
   const record = toRecord(game, { id, date: new Date().toISOString(), includeInStats: s.status === 'abandoned' ? st.includeAbandoned : true });
+  const secs = V.gameSeconds(st.current);
+  if (secs !== null) record.durationSec = secs;
   await db.put('records', record);
   st.records.push(record);
   st.current = null;
@@ -477,12 +482,12 @@ app.addEventListener('change', async (e) => {
   }
 });
 
-// 블루투스 키보드·리모컨용 단축키 (스페이스 득점, F 파울, Enter 차례, Backspace 되돌리기)
+// 블루투스 키보드·리모컨용 단축키 (스페이스 +1, 2 +2, - 이번 차례 -1, Enter 차례, Backspace 되돌리기)
 document.addEventListener('keydown', (e) => {
   if (st.view !== 'board' || !st.current || st.showMenu) return;
   if (e.target.closest?.('input, select, textarea')) return;
   if (e.key === 'Backspace') { e.preventDefault(); return doUndo(); }
-  const map = { ' ': ACTIONS.SCORE, f: ACTIONS.FOUL, F: ACTIONS.FOUL, Enter: ACTIONS.TURN };
+  const map = { ' ': ACTIONS.SCORE, 1: ACTIONS.SCORE, 2: ACTIONS.SCORE2, '-': ACTIONS.MINUS, Enter: ACTIONS.TURN };
   const action = map[e.key];
   if (!action) return;
   e.preventDefault();
@@ -490,6 +495,15 @@ document.addEventListener('keydown', (e) => {
   if (s.over) return;
   act(action === ACTIONS.SCORE && s.players[s.current]?.finishing ? ACTIONS.FINISH : action);
 });
+
+// ── 경기 시간 ─────────────────────────
+// 점수판 위 가운데 시계를 1초마다 고침(화면 전체를 다시 그리지 않고 글자만)
+setInterval(() => {
+  if (st.view !== 'board' || !st.current) return;
+  const el = app.querySelector('#game-clock');
+  const secs = V.gameSeconds(st.current);
+  if (el && secs !== null) el.textContent = V.fmtClock(secs);
+}, 1000);
 
 // ── 화면 방향 ─────────────────────────
 // 안드로이드에 설치한 앱에서는 점수판을 가로로 고정합니다. 아이폰·일반 브라우저 탭은 지원하지 않아 그냥 넘어갑니다.
@@ -512,7 +526,7 @@ document.addEventListener('pointerdown', () => {
   speaker.unlock();
   if (unlocked) return;
   unlocked = true;
-  const keys = ['undo', 'foul', 'next_inning', 'finishing', 'test'];
+  const keys = ['undo', 'next_inning', 'finishing', 'test'];
   for (let n = 1; n <= 15; n++) keys.push(`run_${n}`);
   for (let n = 1; n <= 30; n++) keys.push(`left_${n}`);
   for (let k = 1; k <= 4; k++) keys.push(`turn_${k}`);

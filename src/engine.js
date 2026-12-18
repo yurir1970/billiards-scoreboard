@@ -10,7 +10,9 @@ export const DISCIPLINES = Object.freeze({
 
 export const ACTIONS = Object.freeze({
   SCORE: 'score', // 득점 +1
-  FOUL: 'foul', // 파울 -1 (설정에 따라 차례도 넘어감)
+  SCORE2: 'score2', // 득점 +2 (PBA 뱅크샷 등)
+  MINUS: 'minus', // 이번 차례 점수 -1 (잘못 누른 점수 바로잡기)
+  FOUL: 'foul', // 예전 기록 호환용. PBA 룰이라 지금은 버튼이 없음
   TURN: 'turn', // 차례 넘기기 (공타)
   FINISH: 'finish', // 4구 마무리 3쿠션 성공
   END: 'end', // 경기 중도 종료
@@ -111,15 +113,16 @@ export function undo(game) {
 export function allowedActions(state) {
   if (state.over) return [];
   const cur = state.players[state.current];
-  if (cur.finishing) return [ACTIONS.FINISH, ACTIONS.TURN, ACTIONS.FOUL, ACTIONS.END];
-  return [ACTIONS.SCORE, ACTIONS.TURN, ACTIONS.FOUL, ACTIONS.END];
+  const minus = cur.run > 0 ? [ACTIONS.MINUS] : []; // 이번 차례에 얻은 점수가 있을 때만 뺄 수 있음
+  if (cur.finishing) return [ACTIONS.FINISH, ...minus, ACTIONS.TURN, ACTIONS.END];
+  return [ACTIONS.SCORE, ACTIONS.SCORE2, ...minus, ACTIONS.TURN, ACTIONS.END];
 }
 
 /**
  * 설정과 동작 목록으로 현재 상태를 계산합니다.
  * 반환값의 players[i]:
  *   score 총점, innings 친 이닝 수(지금 치는 차례 포함), average 에버리지,
- *   highRun 하이런, fouls 파울 수, inningScores 이닝별 점수, run 이번 차례 연속 득점,
+ *   highRun 하이런, fouls 파울 수(예전 기록용), inningScores 이닝별 점수, run 이번 차례 연속 득점,
  *   remaining 남은 점수, finishing 4구 마무리 중 여부
  */
 export function computeState(game) {
@@ -166,14 +169,22 @@ export function computeState(game) {
   for (const action of game.actions) {
     s.events = [];
     const p = players[s.current];
-    if (action === ACTIONS.SCORE || action === ACTIONS.FOUL) turnActions += 1;
+    if ([ACTIONS.SCORE, ACTIONS.SCORE2, ACTIONS.MINUS, ACTIONS.FOUL].includes(action)) turnActions += 1;
 
-    if (action === ACTIONS.SCORE) {
-      p.score += 1;
-      p.run += 1;
-      p.inningScores[p.inningScores.length - 1] += 1;
+    if (action === ACTIONS.SCORE || action === ACTIONS.SCORE2) {
+      const pts = action === ACTIONS.SCORE2 ? 2 : 1;
+      p.score += pts;
+      p.run += pts;
+      p.inningScores[p.inningScores.length - 1] += pts;
       p.highRun = Math.max(p.highRun, p.run);
-      s.events.push({ type: 'score', run: p.run });
+      s.events.push({ type: 'score', run: p.run, points: pts });
+      afterScoreChange(s, game, p);
+    } else if (action === ACTIONS.MINUS) {
+      p.score -= 1;
+      p.run -= 1;
+      p.inningScores[p.inningScores.length - 1] -= 1;
+      p.highRun = Math.max(0, ...p.inningScores); // 바로잡은 점수로 하이런 다시 계산
+      s.events.push({ type: 'minus', run: p.run });
       afterScoreChange(s, game, p);
     } else if (action === ACTIONS.FOUL) {
       p.score -= 1;

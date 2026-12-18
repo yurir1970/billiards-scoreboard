@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createGame, apply, computeState, ACTIONS } from '../src/engine.js';
 import { announce, DEFAULT_VOICE } from '../src/voice.js';
 
-const CODE = { s: ACTIONS.SCORE, f: ACTIONS.FOUL, t: ACTIONS.TURN, F: ACTIONS.FINISH, e: ACTIONS.END };
+const CODE = { s: ACTIONS.SCORE, d: ACTIONS.SCORE2, m: ACTIONS.MINUS, t: ACTIONS.TURN, F: ACTIONS.FINISH, e: ACTIONS.END };
 const clips = JSON.parse(readFileSync(new URL('../audio/clips.json', import.meta.url), 'utf-8'));
 
 /** 동작을 차례로 하고, 마지막 동작의 안내를 돌려줌 */
@@ -29,9 +29,10 @@ test('차례 넘김: 다음 선수 이름(휴대폰 음성, 실패 시 번호) +
   assert.deepEqual(lastSay(match(), 'ss t', { names: false })[0], { file: 'turn_2' });
 });
 
-test('파울은 감점 안내 후 차례 안내', () => {
-  const say = lastSay(match(), 's f');
-  assert.deepEqual(say.map((x) => x.file ?? x.tts), ['foul', '이정훈 선수 차례입니다', 'left_30']);
+test('+2점은 늘어난 연속 점수를, -1점은 "취소"를 부름', () => {
+  assert.deepEqual(lastSay(match(), 's d'), [{ file: 'run_3' }]);
+  assert.deepEqual(lastSay(match(), 'ss m'), [{ file: 'undo' }]);
+  assert.deepEqual(lastSay(match(), 'ss m', { undo: false }), []);
 });
 
 test('경기 종료: 승자 이름, 무승부', () => {
