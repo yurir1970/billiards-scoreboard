@@ -1,0 +1,227 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createGame, apply, undo, computeState, toRecord, allowedActions, ACTIONS } from '../src/engine.js';
+
+// 동작 약어: s 득점, f 파울, t 차례 넘기기, F 마무리 성공, e 중도 종료
+const CODE = { s: ACTIONS.SCORE, f: ACTIONS.FOUL, t: ACTIONS.TURN, F: ACTIONS.FINISH, e: ACTIONS.END };
+const play = (game, seq) => [...seq.replace(/\s/g, '')].reduce((g, c) => apply(g, CODE[c]), game);
+
+const A = { id: 'a', name: '김선수', target: 3 };
+const B = { id: 'b', name: '이선수', target: 5 };
+const C = { id: 'c', name: '박선수', target: 4 };
+const D = { id: 'd', name: '최선수', target: 4 };
+
+const match = (over = {}) =>
+  createGame({ mode: 'match', discipline: '3c', players: [A, B], ...over });
+
+test('선수 지정 규칙: 인원·중복·빈 자리', () => {
+  assert.throws(() => createGame({ mode: 'match', discipline: '3c', players: [A] }), /2~4명/);
+  assert.throws(() => createGame({ mode: 'match', discipline: '3c', players: [A, B, C, D, { id: 'e', name: '오', target: 3 }] }), /2~4명/);
+  assert.throws(() => createGame({ mode: 'match', discipline: '3c', players: [A, A] }), /두 번/);
+  assert.throws(() => createGame({ mode: 'match', discipline: '3c', players: [A, { id: '', name: 'x', target: 3 }] }), /지정되지 않은/);
+  assert.throws(() => createGame({ mode: 'practice', discipline: '3c', players: [A, B] }), /선수 1명/);
+  assert.throws(() => createGame({ mode: 'match', discipline: '3c', players: [A, { ...B, target: 0 }] }), /목표 점수/);
+  assert.throws(() => createGame({ mode: 'match', discipline: '9x', players: [A, B] }), /종목/);
+  assert.doesNotThrow(() => createGame({ mode: 'match', discipline: '4b', players: [A, B, C, D] }));
+});
+
+test('득점·차례·이닝·하이런·에버리지', () => {
+  // A: 1이닝 2점, B: 1이닝 1점, A: 2이닝 0점, B: 2이닝 3점
+  const g = play(match(), 'sst st t sss t');
+  const s = computeState(g);
+  const [a, b] = s.players;
+  assert.equal(a.score, 2);
+  assert.equal(b.score, 4);
+  assert.deepEqual(a.inningScores, [2, 0, 0]); // 3이닝째 차례가 시작됨
+  assert.deepEqual(b.inningScores, [1, 3]);
+  assert.equal(a.innings, 3);
+  assert.equal(b.innings, 2);
+  assert.equal(b.highRun, 3);
+  assert.equal(b.average, 2);
+  assert.equal(s.inning, 3);
+  assert.equal(s.current, 0);
+  assert.equal(a.remaining, 1);
+});
+
+test('3구: 목표 점수에 닿으면 바로 승리(후구 없음)', () => {
+  const g = play(match(), 'sss');
+  const s = computeState(g);
+  assert.equal(s.over, true);
+  assert.equal(s.endReason, 'target');
+  assert.deepEqual(s.winnerIds, ['a']);
+  assert.throws(() => apply(g, ACTIONS.SCORE), /할 수 없습니다/);
+});
+
+test('파울: 1점 감점, 파울 수 기록, 차례 자동 넘김', () => {
+  const g = play(match(), 'ss f');
+  const s = computeState(g);
+  assert.equal(s.players[0].score, 1);
+  assert.equal(s.players[0].fouls, 1);
+  assert.deepEqual(s.players[0].inningScores, [1]);
+  assert.equal(s.players[0].highRun, 2);
+  assert.equal(s.current, 1);
+});
+
+test('파울 후 차례 유지 옵션', () => {
+  const g = play(match({ options: { foulEndsTurn: false } }), 'f');
+  assert.equal(computeState(g).current, 0);
+});
+
+test('리뷰 버그 재현 방지: 파울 뒤에도 이닝이 계속 세어져 에버리지가 부풀지 않음', () => {
+  const g = play(match({ players: [{ ...A, target: 50 }, { ...B, target: 50 }] }), 'f t sst t ss t t');
+  const a = computeState(g).players[0];
+  // A의 이닝: 1(파울) 2(2점) 3(2점) 4(진행 중) → 점수 3, 이닝 4
+  assert.equal(a.score, 3);
+  assert.equal(a.innings, 4);
+  assert.equal(a.average, 0.75);
+});
+
+test('되돌리기: 동작 하나씩 취소, 경기 종료도 취소 가능', () => {
+  let g = play(match(), 'sss');
+  assert.equal(computeState(g).over, true);
+  g = undo(g);
+  const s = computeState(g);
+  assert.equal(s.over, false);
+  assert.equal(s.players[0].score, 2);
+  assert.equal(undo(match()).actions.length, 0);
+  // 파울(자동 차례 넘김)도 한 번에 취소
+  const f = undo(play(match(), 's f'));
+  const sf = computeState(f);
+  assert.equal(sf.players[0].score, 1);
+  assert.equal(sf.players[0].fouls, 0);
+  assert.equal(sf.current, 0);
+});
+
+test('4구 마무리 3쿠션: 목표 도달 후 마무리 성공해야 승리', () => {
+  const g0 = createGame({ mode: 'match', discipline: '4b', players: [A, B] });
+  let g = play(g0, 'sss');
+  let s = computeState(g);
+  assert.equal(s.over, false);
+  assert.equal(s.players[0].finishing, true);
+  assert.deepEqual(allowedActions(s), [ACTIONS.FINISH, ACTIONS.TURN, ACTIONS.FOUL, ACTIONS.END]);
+  assert.throws(() => apply(g, ACTIONS.SCORE), /할 수 없습니다/);
+  // 마무리 실패 → 상대 차례 → 다시 내 차례에 성공
+  g = play(g, 't t F');
+  s = computeState(g);
+  assert.equal(s.over, true);
+  assert.equal(s.endReason, 'finish');
+  assert.deepEqual(s.winnerIds, ['a']);
+});
+
+test('4구 마무리 중 파울하면 목표 아래로 내려가 마무리 상태 해제', () => {
+  const g = play(createGame({ mode: 'match', discipline: '4b', players: [A, B] }), 'sss f');
+  const a = computeState(g).players[0];
+  assert.equal(a.score, 2);
+  assert.equal(a.finishing, false);
+});
+
+test('4구 마무리 끄기: 목표 도달 즉시 승리', () => {
+  const g = play(createGame({ mode: 'match', discipline: '4b', players: [A, B], options: { finish3c: false } }), 'sss');
+  assert.equal(computeState(g).endReason, 'target');
+});
+
+test('3~4명 차례 순서', () => {
+  const g = play(createGame({ mode: 'match', discipline: '3c', players: [{ ...A, target: 9 }, B, C, D] }), 't t t t s');
+  const s = computeState(g);
+  assert.equal(s.inning, 2);
+  assert.equal(s.current, 0);
+  assert.equal(s.players[0].score, 1);
+  assert.deepEqual(s.players.map((p) => p.innings), [2, 1, 1, 1]);
+});
+
+test('이닝 제한: 달성률 높은 쪽 승리', () => {
+  // A 목표 3, B 목표 5. 2이닝 제한. A 1점(33%), B 2점(40%) → B 승
+  const g = play(match({ options: { inningLimit: 2 } }), 's t ss t t t');
+  const s = computeState(g);
+  assert.equal(s.over, true);
+  assert.equal(s.endReason, 'inningLimit');
+  assert.deepEqual(s.winnerIds, ['b']);
+  assert.equal(s.players[0].innings, 2);
+  assert.equal(s.players[1].innings, 2);
+});
+
+test('이닝 제한: 무승부 방식', () => {
+  const g = play(match({ options: { inningLimit: 1, inningLimitResult: 'draw' } }), 'ss t s t');
+  const s = computeState(g);
+  assert.equal(s.draw, true);
+  assert.deepEqual(s.winnerIds, []);
+});
+
+test('이닝 제한: 마지막 이닝 안내 이벤트', () => {
+  const g = play(match({ options: { inningLimit: 2 } }), 't t');
+  assert.ok(computeState(g).events.some((e) => e.type === 'lastInning'));
+});
+
+test('중도 종료는 미완료로 저장', () => {
+  const g = play(match(), 's t e');
+  const s = computeState(g);
+  assert.equal(s.status, 'abandoned');
+  const r = toRecord(g, { id: 'r1', date: '2026-12-18T10:00:00Z', includeInStats: true });
+  assert.equal(r.status, 'abandoned');
+  assert.equal(r.players[0].result, null);
+});
+
+test('끝나지 않은 경기는 기록 저장 불가', () => {
+  assert.throws(() => toRecord(match(), { id: 'x', date: '2026-12-18' }), /끝나지 않은/);
+});
+
+test('경기 기록: 승패와 이닝별 점수', () => {
+  const g = play(match(), 's t sss t ss');
+  const r = toRecord(g, { id: 'r2', date: '2026-12-18T10:00:00Z' });
+  assert.equal(r.players[0].result, 'win');
+  assert.equal(r.players[1].result, 'loss');
+  assert.deepEqual(r.players[0].inningScores, [1, 2]);
+});
+
+test('1인 연습: 목표 이닝 안에 목표 점수 → 성공', () => {
+  const g0 = createGame({ mode: 'practice', discipline: '3c', players: [{ id: 'a', name: '김선수' }], practice: { targetInnings: 5, targetScore: 4 } });
+  const g = play(g0, 'ss t t ss');
+  const s = computeState(g);
+  assert.equal(s.over, true);
+  assert.equal(s.practiceSuccess, true);
+  assert.equal(s.players[0].innings, 3);
+  assert.deepEqual(s.players[0].inningScores, [2, 0, 2]);
+});
+
+test('1인 연습: 목표 이닝이 끝나면 실패', () => {
+  const g0 = createGame({ mode: 'practice', discipline: '4b', players: [{ id: 'a', name: '김선수' }], practice: { targetInnings: 2, targetScore: 10 } });
+  const g = play(g0, 's t s t');
+  const s = computeState(g);
+  assert.equal(s.over, true);
+  assert.equal(s.practiceSuccess, false);
+  assert.equal(s.players[0].innings, 2);
+  assert.equal(s.endReason, 'practiceInnings');
+});
+
+test('1인 연습: 목표 없이 자유 연습 후 종료', () => {
+  const g0 = createGame({ mode: 'practice', discipline: '3c', players: [{ id: 'a', name: '김선수' }] });
+  const g = play(g0, 'sss t s t e');
+  const s = computeState(g);
+  assert.equal(s.players[0].score, 4);
+  assert.equal(s.players[0].highRun, 3);
+  assert.equal(s.status, 'complete');
+  assert.equal(s.endReason, 'practiceEnd');
+  // '이닝 끝' 뒤 바로 끝낸 빈 이닝은 세지 않음: 2이닝, 에버 2.0
+  assert.equal(s.players[0].innings, 2);
+  assert.equal(s.players[0].average, 2);
+});
+
+test('목표가 있는 연습을 중간에 끝내면 미완료', () => {
+  const g0 = createGame({ mode: 'practice', discipline: '3c', players: [{ id: 'a', name: '김선수' }], practice: { targetInnings: 10, targetScore: null } });
+  const s = computeState(play(g0, 's t s e'));
+  assert.equal(s.status, 'abandoned');
+  assert.equal(s.players[0].innings, 2);
+});
+
+test('중도 종료 때 막 시작한 빈 차례는 이닝에서 뺌', () => {
+  const s = computeState(play(match(), 's t e'));
+  assert.equal(s.players[0].innings, 1);
+  assert.equal(s.players[1].innings, 0);
+  assert.equal(s.players[1].average, 0);
+});
+
+test('원본 경기 객체는 바뀌지 않음', () => {
+  const g = match();
+  apply(g, ACTIONS.SCORE);
+  assert.equal(g.actions.length, 0);
+});

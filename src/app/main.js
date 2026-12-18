@@ -1,0 +1,552 @@
+// 앱 동작: 화면 전환, 버튼 처리, 저장. 화면 모양은 views.js에 있습니다.
+import { createGame, apply, undo, computeState, toRecord, ACTIONS } from '../engine.js';
+import { createReset, undoReset, reassignPlayer } from '../stats.js';
+import { makePlayer, findByName, cleanTargets, playerHasRecords, recordsToCsv, makeBackup, parseBackup, newId, normName } from '../data.js';
+import { db, requestPersistence } from './db.js';
+import { announce, DEFAULT_VOICE } from '../voice.js';
+import * as speaker from './speaker.js';
+import * as V from './views.js';
+
+const app = document.getElementById('app');
+
+const st = {
+  view: 'loading',
+  players: [],
+  records: [],
+  resets: [],
+  current: null, // 진행 중인 경기 { id, game }
+  showMenu: false,
+  includeAbandoned: true,
+  setup: null,
+  practiceSetup: null,
+  recordId: null,
+  recordBack: 'history',
+  historyFilter: 'all',
+  statsQuery: { playerId: null, discipline: '3c', mode: 'match' },
+  showHiddenPlayers: false,
+  voice: { ...DEFAULT_VOICE },
+  display: { lockLandscape: true }, // 경기 중 가로 고정(설치한 앱에서만 동작)
+};
+
+const VIEWS = {
+  home: V.homeView,
+  setup: V.setupView,
+  practiceSetup: V.practiceSetupView,
+  board: V.boardView,
+  record: V.recordView,
+  history: V.historyView,
+  stats: V.statsView,
+  players: V.playersView,
+  settings: V.settingsView,
+};
+
+function render() {
+  const fn = VIEWS[st.view] ?? VIEWS.home;
+  if (st.view === 'board' && !st.current) st.view = 'home';
+  app.className = st.view === 'board' ? 'is-board' : '';
+  app.innerHTML = (VIEWS[st.view] ?? fn)(st);
+}
+
+// ── 화면 이동 (휴대폰 '뒤로' 버튼도 동작) ──
+function go(view, { replace = false } = {}) {
+  if (view === 'setup' && !st.setup) st.setup = freshSetup();
+  if (view === 'practiceSetup' && !st.practiceSetup) st.practiceSetup = { playerId: null, discipline: '3c', targetInnings: 20, targetScore: null };
+  st.view = view;
+  st.showMenu = false;
+  history[replace ? 'replaceState' : 'pushState']({ view }, '');
+  render();
+  if (view !== 'board') app.scrollTop = 0;
+  if (view === 'board') keepScreenOn();
+  setOrientation(view === 'board');
+}
+window.addEventListener('popstate', (e) => {
+  st.view = e.state?.view ?? 'home';
+  st.showMenu = false;
+  render();
+  setOrientation(st.view === 'board');
+});
+
+function toast(msg) {
+  document.querySelector('.toast')?.remove();
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  document.body.append(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+// ── 경기 설정 ─────────────────────────
+function freshSetup() {
+  return { discipline: '3c', slots: [emptySlot(), emptySlot()], inningLimit: null, inningLimitResult: 'rate', finish3c: true, foulEndsTurn: true };
+}
+function emptySlot() {
+  return { kind: 'player', playerId: null, target: null, newName: '', guestName: '' };
+}
+function defaultTarget(playerId, discipline) {
+  const p = st.players.find((x) => x.id === playerId);
+  return p ? p.targets[discipline] : discipline === '3c' ? 20 : 15;
+}
+const intOrNull = (v) => {
+  const n = Number(v);
+  return v === '' || v === null || !Number.isInteger(n) || n <= 0 ? null : n;
+};
+
+/** 글자를 칠 때마다 화면 전체를 다시 그리지 않고 경고와 시작 버튼만 고칩니다. */
+function refreshSetupState() {
+  const problems = V.setupProblems(st);
+  const btn = app.querySelector('[data-do="start-match"]');
+  if (btn) btn.disabled = problems.length > 0;
+  let warn = app.querySelector('.warn');
+  if (problems.length) {
+    if (!warn) {
+      warn = document.createElement('div');
+      warn.className = 'warn';
+      btn.before(warn);
+    }
+    warn.innerHTML = problems.map(V.esc).join('<br>');
+  } else warn?.remove();
+}
+
+async function registerFromSlot(i) {
+  const slot = st.setup.slots[i];
+  try {
+    const p = makePlayer(st.players, { name: slot.newName, targets: { '3c': 20, '4b': 15 } });
+    await db.put('players', p);
+    st.players.push(p);
+    Object.assign(slot, { kind: 'player', playerId: p.id, target: p.targets[st.setup.discipline], newName: '' });
+    toast(`${p.name} 선수를 등록했습니다.`);
+    render();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function startMatch() {
+  const su = st.setup;
+  if (V.setupProblems(st).length) return;
+  const players = su.slots.map((s) => {
+    if (s.kind === 'guest') return { id: newId('g'), name: normName(s.guestName), target: s.target, guest: true };
+    const p = st.players.find((x) => x.id === s.playerId);
+    return { id: p.id, name: p.name, target: s.target };
+  });
+  const options = { inningLimit: su.inningLimit, inningLimitResult: su.inningLimitResult, foulEndsTurn: su.foulEndsTurn };
+  if (su.discipline === '4b') options.finish3c = su.finish3c;
+  await beginGame(createGame({ mode: 'match', discipline: su.discipline, players, options }));
+}
+
+async function startPractice() {
+  const ps = st.practiceSetup;
+  const p = st.players.find((x) => x.id === ps.playerId);
+  if (!p) return toast('선수를 지정해 주세요.');
+  const options = {};
+  db.setMeta('practiceSetup', { ...ps }).catch(() => {}); // 다음 연습 때 같은 설정으로 시작
+  await beginGame(createGame({
+    mode: 'practice',
+    discipline: ps.discipline,
+    players: [{ id: p.id, name: p.name }],
+    practice: { targetInnings: ps.targetInnings, targetScore: ps.targetScore },
+    options,
+  }));
+}
+
+async function beginGame(game, { replace = false } = {}) {
+  st.current = { id: newId('r'), game };
+  st.includeAbandoned = true;
+  st.showMenu = false;
+  await saveCurrent();
+  go('board', { replace });
+}
+
+// ── 점수판 동작 ───────────────────────
+let saving = Promise.resolve();
+function saveCurrent() {
+  // 누를 때마다 저장해서, 앱이 꺼져도 '이어서 하기'로 돌아올 수 있게 합니다.
+  const snapshot = st.current;
+  saving = saving.then(() => (snapshot ? db.setMeta('current', snapshot) : db.removeMeta('current'))).catch(() => toast('저장에 실패했습니다.'));
+  return saving;
+}
+
+function act(action) {
+  if (!st.current) return;
+  try {
+    st.current = { ...st.current, game: apply(st.current.game, action) };
+  } catch {
+    return; // 지금 누를 수 없는 버튼이면 무시
+  }
+  if (navigator.vibrate) navigator.vibrate(action === ACTIONS.FOUL ? [30, 40, 30] : 25);
+  speaker.speak(announce(computeState(st.current.game), action, st.voice));
+  st.showMenu = false;
+  saveCurrent();
+  render();
+}
+
+function doUndo() {
+  if (!st.current?.game.actions.length) return;
+  st.current = { ...st.current, game: undo(st.current.game) };
+  speaker.speak(announce(computeState(st.current.game), 'undo', st.voice));
+  saveCurrent();
+  render();
+}
+
+async function saveGame({ again = false } = {}) {
+  const { id, game } = st.current;
+  const s = computeState(game);
+  const record = toRecord(game, { id, date: new Date().toISOString(), includeInStats: s.status === 'abandoned' ? st.includeAbandoned : true });
+  await db.put('records', record);
+  st.records.push(record);
+  st.current = null;
+  if (again) {
+    // 같은 선수·순서·목표로 새 판 시작
+    toast('저장했습니다. 새로 시작합니다.');
+    return beginGame(createGame({ mode: game.mode, discipline: game.discipline, players: game.players, options: game.options, practice: game.practice }), { replace: true });
+  }
+  await saveCurrent();
+  st.recordId = id;
+  st.recordBack = 'home';
+  go('record', { replace: true });
+}
+
+async function discardCurrent() {
+  if (!confirm('진행 중인 경기를 저장하지 않고 버릴까요? 되돌릴 수 없습니다.')) return;
+  st.current = null;
+  await saveCurrent();
+  go('home', { replace: true });
+}
+
+// ── 기록 ─────────────────────────────
+async function updateRecord(record) {
+  await db.put('records', record);
+  st.records = st.records.map((r) => (r.id === record.id ? record : r));
+  render();
+}
+
+// ── 통계 초기화 ───────────────────────
+async function addReset(scope) {
+  const q = st.statsQuery;
+  const name = st.players.find((p) => p.id === q.playerId)?.name;
+  const label = { one: `${name} 선수의 ${V.DISC_NAME[q.discipline]}`, player: `${name} 선수의 모든 종목`, all: '모든 선수의 모든 종목' }[scope];
+  if (!confirm(`${label} 통계를 지금부터 다시 셀까요?\n경기 기록은 지워지지 않고, 나중에 취소할 수 있습니다.`)) return;
+  const reset = createReset({
+    id: newId('reset'),
+    at: new Date().toISOString(),
+    playerId: scope === 'all' ? null : q.playerId,
+    discipline: scope === 'one' ? q.discipline : null,
+  });
+  await db.put('resets', reset);
+  st.resets.push(reset);
+  toast('초기화했습니다.');
+  render();
+}
+async function setResetUndone(id, undone) {
+  st.resets = undone ? undoReset(st.resets, id) : st.resets.map((r) => (r.id === id ? { ...r, undone: false } : r));
+  await db.put('resets', st.resets.find((r) => r.id === id));
+  render();
+}
+
+// ── 선수 관리 ─────────────────────────
+async function savePlayer(p) {
+  await db.put('players', p);
+  st.players = st.players.map((x) => (x.id === p.id ? p : x));
+}
+async function addPlayer() {
+  const name = app.querySelector('#np-name').value;
+  const targets = { '3c': app.querySelector('#np-3c').value, '4b': app.querySelector('#np-4b').value };
+  try {
+    const p = makePlayer(st.players, { name, targets });
+    await db.put('players', p);
+    st.players.push(p);
+    toast(`${p.name} 선수를 등록했습니다.`);
+    render();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+async function deletePlayer(id) {
+  const p = st.players.find((x) => x.id === id);
+  if (playerHasRecords(st.records, id)) {
+    if (!confirm(`${p.name} 선수는 경기 기록이 있어 삭제하면 지난 기록이 망가집니다. 대신 숨길까요?`)) return;
+    await savePlayer({ ...p, hidden: true });
+  } else {
+    if (!confirm(`${p.name} 선수를 삭제할까요?`)) return;
+    await db.remove('players', id);
+    st.players = st.players.filter((x) => x.id !== id);
+  }
+  render();
+}
+
+// ── 백업·내보내기 ─────────────────────
+function download(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const today = () => new Date().toISOString().slice(0, 10);
+
+function restoreBackup() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json' });
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const data = parseBackup(await file.text());
+      const msg = `백업에 선수 ${data.players.length}명, 기록 ${data.records.length}개가 있습니다.\n지금 이 기기의 선수·기록을 모두 백업 내용으로 바꿀까요?`;
+      if (!confirm(msg)) return;
+      await db.replaceAll(data);
+      Object.assign(st, data);
+      toast('복원했습니다.');
+      render();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  input.click();
+}
+
+// ── 화면 꺼짐 방지 ────────────────────
+let wakeLock = null;
+async function keepScreenOn() {
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch { /* 지원하지 않으면 넘어감 */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && st.view === 'board') keepScreenOn();
+});
+
+// ── 버튼 처리 ─────────────────────────
+const SETTERS = {
+  discipline(v) {
+    st.setup.discipline = v;
+    for (const s of st.setup.slots) s.target = s.kind === 'guest' ? defaultTarget(null, v) : s.playerId ? defaultTarget(s.playerId, v) : null;
+  },
+  count(v) {
+    const n = Number(v);
+    const slots = st.setup.slots;
+    while (slots.length < n) slots.push(emptySlot());
+    slots.length = n;
+  },
+  inningLimitResult(v) { st.setup.inningLimitResult = v; },
+  finish3c(v) { st.setup.finish3c = v === 'true'; },
+  foulEndsTurn(v) { st.setup.foulEndsTurn = v === 'true'; },
+  'voice-enabled'(v) { setVoice({ enabled: v === 'true' }); },
+  'pr-discipline'(v) { st.practiceSetup.discipline = v; },
+  'pr-innings'(v) { st.practiceSetup.targetInnings = v === '' || v === 'custom' ? null : Number(v); },
+  historyFilter(v) { st.historyFilter = v; },
+  'stats-discipline'(v) { st.statsQuery.discipline = v; },
+  'stats-mode'(v) { st.statsQuery.mode = v; },
+};
+
+app.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-do]');
+  if (!btn || btn.disabled) return;
+  const d = btn.dataset;
+  switch (d.do) {
+    case 'go': return go(d.to);
+    case 'set': SETTERS[d.k]?.(d.v); return render();
+    case 'resume': return go('board');
+    case 'discard-current': return discardCurrent();
+    // 점수판
+    case 'act': return act(d.a);
+    case 'undo': return doUndo();
+    case 'menu': st.showMenu = true; return render();
+    case 'close-menu': st.showMenu = false; return render();
+    case 'save-game': return saveGame();
+    case 'save-again': return saveGame({ again: true });
+    case 'voice-quick': setVoice({ enabled: !st.voice.enabled }); toast(`음성 안내를 ${st.voice.enabled ? '켰' : '껐'}습니다.`); return render();
+    case 'voice-test': speaker.speak([{ file: 'test' }]); return;
+    case 'voice-test-name': {
+      const name = st.players.find((p) => !p.hidden)?.name ?? '홍길동';
+      speaker.speak([{ tts: `${name} 선수 차례입니다`, fallback: 'turn_1' }]);
+      return;
+    }
+    case 'pr-suggest': st.practiceSetup.targetScore = Number(d.v); return render();
+    // 설정
+    case 'slot-register': return registerFromSlot(Number(d.i));
+    case 'slot-up': {
+      const s = st.setup.slots;
+      const i = Number(d.i);
+      [s[i - 1], s[i]] = [s[i], s[i - 1]];
+      return render();
+    }
+    case 'start-match': return startMatch();
+    case 'start-practice': return startPractice();
+    // 기록·통계
+    case 'open-record': st.recordId = d.id; st.recordBack = 'history'; return go('record');
+    case 'delete-record': {
+      if (!confirm('이 경기 기록을 삭제할까요? 통계에서도 빠지고 되돌릴 수 없습니다.')) return;
+      await db.remove('records', st.recordId);
+      st.records = st.records.filter((r) => r.id !== st.recordId);
+      return go('history', { replace: true });
+    }
+    case 'reset': return addReset(d.scope);
+    case 'undo-reset': return setResetUndone(d.id, true);
+    case 'redo-reset': return setResetUndone(d.id, false);
+    case 'tip': { const tip = app.querySelector('#chart-tip'); if (tip) tip.textContent = d.tip; return; }
+    // 선수
+    case 'add-player': return addPlayer();
+    case 'hide-player': await savePlayer({ ...st.players.find((p) => p.id === d.id), hidden: true }); return render();
+    case 'unhide-player': await savePlayer({ ...st.players.find((p) => p.id === d.id), hidden: false }); return render();
+    case 'delete-player': return deletePlayer(d.id);
+    // 보관
+    case 'backup': download(`당구점수판-백업-${today()}.json`, JSON.stringify(makeBackup(st), null, 1), 'application/json'); return toast('백업 파일을 저장했습니다.');
+    case 'restore': return restoreBackup();
+    case 'csv': return download(`당구점수판-기록-${today()}.csv`, recordsToCsv(st.records), 'text/csv;charset=utf-8');
+  }
+});
+
+// 글자 입력 중에는 화면을 다시 그리지 않습니다(입력 칸이 사라지지 않게).
+app.addEventListener('input', (e) => {
+  const el = e.target;
+  const i = Number(el.dataset.i);
+  switch (el.dataset.ch) {
+    case 'slot-newname': st.setup.slots[i].newName = el.value; return;
+    case 'slot-guestname': st.setup.slots[i].guestName = el.value; return refreshSetupState();
+    case 'slot-target': st.setup.slots[i].target = intOrNull(el.value); return refreshSetupState();
+    case 'pr-innings': st.practiceSetup.targetInnings = intOrNull(el.value); return;
+    case 'voice-volume': {
+      setVoice({ volume: Number(el.value) / 100 });
+      const label = app.querySelector('#vol-label');
+      if (label) label.textContent = `${el.value}%`;
+      return;
+    }
+    case 'pr-score': st.practiceSetup.targetScore = intOrNull(el.value); return;
+  }
+});
+
+app.addEventListener('change', async (e) => {
+  const el = e.target;
+  const i = Number(el.dataset.i);
+  switch (el.dataset.ch) {
+    case 'slot-player': {
+      const slot = st.setup.slots[i];
+      const v = el.value;
+      if (v === '__new') Object.assign(slot, { kind: 'new', playerId: null });
+      else if (v === '__guest') Object.assign(slot, { kind: 'guest', playerId: null, target: slot.target ?? defaultTarget(null, st.setup.discipline) });
+      else Object.assign(slot, { kind: 'player', playerId: v || null, target: v ? defaultTarget(v, st.setup.discipline) : null });
+      render();
+      if (v === '__new' || v === '__guest') app.querySelectorAll('.slot')[i]?.querySelector('input[type=text]')?.focus();
+      return;
+    }
+    case 'inningLimit': st.setup.inningLimit = intOrNull(el.value); return render();
+    case 'pr-player': st.practiceSetup.playerId = el.value || null; return render();
+    case 'include': st.includeAbandoned = el.checked; return;
+    case 'reassign': {
+      if (!el.value) return;
+      const r = st.records.find((x) => x.id === st.recordId);
+      const from = r.players[i];
+      const to = st.players.find((p) => p.id === el.value);
+      if (!confirm(`이 경기의 '${from.name}' 기록을 '${to.name}' 선수로 바꿀까요?`)) { el.value = ''; return; }
+      try { await updateRecord(reassignPlayer(r, from.playerId, { id: to.id, name: to.name })); } catch (err) { toast(err.message); }
+      return;
+    }
+    case 'record-include': {
+      const r = st.records.find((x) => x.id === st.recordId);
+      return updateRecord({ ...r, includeInStats: el.checked });
+    }
+    case 'stats-player': st.statsQuery.playerId = el.value; return render();
+    case 'pl-name': {
+      const p = st.players.find((x) => x.id === el.dataset.id);
+      const name = normName(el.value);
+      const dup = findByName(st.players, name);
+      if (!name || (dup && dup.id !== p.id)) { toast(name ? `이미 '${name}' 선수가 있습니다.` : '이름을 비울 수 없습니다.'); el.value = p.name; return; }
+      await savePlayer({ ...p, name });
+      return toast('이름을 바꿨습니다. 지난 기록의 이름은 그대로 둡니다.');
+    }
+    case 'pl-3c':
+    case 'pl-4b': {
+      const p = st.players.find((x) => x.id === el.dataset.id);
+      const disc = el.dataset.ch.slice(3);
+      const targets = cleanTargets({ ...p.targets, [disc]: el.value });
+      el.value = targets[disc];
+      return savePlayer({ ...p, targets });
+    }
+    case 'show-hidden': st.showHiddenPlayers = el.checked; return render();
+    case 'voice-flag': setVoice({ [el.dataset.k]: el.checked }); return render();
+    case 'voice-tts': setVoice({ ttsVoice: el.value || null }); return;
+    case 'lock-landscape':
+      st.display = { ...st.display, lockLandscape: el.checked };
+      db.setMeta('display', st.display).catch(() => {});
+      return;
+    case 'voice-volume': speaker.speak([{ file: 'test' }]); return; // 음량을 바꾸면 바로 들려 줌
+  }
+});
+
+// 블루투스 키보드·리모컨용 단축키 (스페이스 득점, F 파울, Enter 차례, Backspace 되돌리기)
+document.addEventListener('keydown', (e) => {
+  if (st.view !== 'board' || !st.current || st.showMenu) return;
+  if (e.target.closest?.('input, select, textarea')) return;
+  if (e.key === 'Backspace') { e.preventDefault(); return doUndo(); }
+  const map = { ' ': ACTIONS.SCORE, f: ACTIONS.FOUL, F: ACTIONS.FOUL, Enter: ACTIONS.TURN };
+  const action = map[e.key];
+  if (!action) return;
+  e.preventDefault();
+  const s = computeState(st.current.game);
+  if (s.over) return;
+  act(action === ACTIONS.SCORE && s.players[s.current]?.finishing ? ACTIONS.FINISH : action);
+});
+
+// ── 화면 방향 ─────────────────────────
+// 안드로이드에 설치한 앱에서는 점수판을 가로로 고정합니다. 아이폰·일반 브라우저 탭은 지원하지 않아 그냥 넘어갑니다.
+function setOrientation(board) {
+  const o = screen.orientation;
+  if (!o?.lock) return;
+  if (board && st.display.lockLandscape) o.lock('landscape').catch(() => {});
+  else try { o.unlock(); } catch { /* 지원 안 함 */ }
+}
+
+// ── 음성 ─────────────────────────────
+function setVoice(patch) {
+  st.voice = { ...st.voice, ...patch };
+  speaker.configure(st.voice);
+  db.setMeta('voice', st.voice).catch(() => toast('음성 설정을 저장하지 못했습니다.'));
+}
+// 휴대폰은 화면을 한 번 누른 뒤에야 소리를 낼 수 있어서, 첫 터치 때 소리 장치를 준비하고 자주 쓰는 파일을 미리 읽음
+let unlocked = false;
+document.addEventListener('pointerdown', () => {
+  speaker.unlock();
+  if (unlocked) return;
+  unlocked = true;
+  const keys = ['undo', 'foul', 'next_inning', 'finishing', 'test'];
+  for (let n = 1; n <= 15; n++) keys.push(`run_${n}`);
+  for (let n = 1; n <= 30; n++) keys.push(`left_${n}`);
+  for (let k = 1; k <= 4; k++) keys.push(`turn_${k}`);
+  speaker.preload(keys);
+}, { capture: true });
+if ('speechSynthesis' in window) {
+  speechSynthesis.addEventListener?.('voiceschanged', () => { if (st.view === 'settings') render(); });
+}
+
+// ── 시작 ─────────────────────────────
+async function init() {
+  try {
+    const [players, records, resets, current, practiceSetup, voice, display] = await Promise.all([db.getAll('players'), db.getAll('records'), db.getAll('resets'), db.getMeta('current'), db.getMeta('practiceSetup'), db.getMeta('voice'), db.getMeta('display')]);
+    Object.assign(st, { players, records, resets, current });
+    st.voice = { ...DEFAULT_VOICE, ...(voice ?? {}) };
+    st.display = { ...st.display, ...(display ?? {}) };
+    speaker.configure(st.voice);
+    if (practiceSetup) {
+      const alive = players.some((p) => p.id === practiceSetup.playerId && !p.hidden);
+      st.practiceSetup = { ...practiceSetup, playerId: alive ? practiceSetup.playerId : null };
+    }
+  } catch {
+    app.innerHTML = '<div class="empty">이 브라우저에서는 기록을 저장할 수 없습니다. 사생활 보호(시크릿) 모드라면 일반 창으로 열어 주세요.</div>';
+    return;
+  }
+  requestPersistence();
+  st.view = 'home';
+  history.replaceState({ view: 'home' }, '');
+  render();
+}
+init();
+
+// 오프라인 저장(서비스 워커) 등록. 이 PC 미리보기(localhost)에서는 파일을 고칠 때 헷갈리지 않게 끔(?sw=1이면 켬).
+const devHost = ['localhost', '127.0.0.1'].includes(location.hostname) && !location.search.includes('sw=1');
+if ('serviceWorker' in navigator && !devHost) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
