@@ -14,6 +14,7 @@ export const DEFAULT_VOICE = {
   foul: true, // "파울, 1점 감점" (예전 기록 호환용, 지금은 파울 버튼 없음)
   status: true, // 마무리·마지막 이닝·경기 종료·연습 결과
   undo: true, // 되돌리기·-1점 때 "취소"
+  shot: true, // 이닝 제한시간 "20초 남았습니다", "10초 남았습니다", "시간 초과"
   names: true, // 차례·승리 때 선수 이름을 휴대폰 음성으로 부르기
   ttsVoice: null, // 고른 휴대폰 음성 이름(null = 한국어 기본)
 };

@@ -2,6 +2,24 @@
 import { computeState, allowedActions, ACTIONS, average } from '../engine.js';
 import { playerStats, statsPeriods } from '../stats.js';
 import { koreanVoices } from './speaker.js';
+import { shotLeftMs, shotLeftSeconds } from '../shotclock.js';
+
+// 얇은 선 아이콘 (currentColor로 칠함)
+const svg = (d) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+export const ICON = {
+  back: svg('<path d="M15 18l-6-6 6-6"/>'),
+  menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+  turn: svg('<path d="M5 12h13M13 6l6 6-6 6"/>'),
+  undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>'),
+  play: svg('<path d="M7 5l11 7-11 7z"/>'),
+  target: svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>'),
+  list: svg('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>'),
+  chart: svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
+  users: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14a6 6 0 013.5 6"/>'),
+  gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>'),
+  timer: svg('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>'),
+  pause: svg('<path d="M9 5v14M15 5v14"/>'),
+};
 
 export const DISC_NAME = { '3c': '3구', '4b': '4구' };
 const RESULT_NAME = { win: '승', loss: '패', draw: '무' };
@@ -32,7 +50,7 @@ export function fmtDate(iso, withTime = true) {
 const visiblePlayers = (st) => st.players.filter((p) => !p.hidden).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
 const head = (title, back = 'home') => `
   <header class="page-head">
-    <button class="back" data-do="go" data-to="${back}">← 뒤로</button>
+    <button class="back" data-do="go" data-to="${back}" aria-label="뒤로">${ICON.back}</button>
     <h1>${title}</h1>
   </header>`;
 const seg = (name, value, options) =>
@@ -63,14 +81,14 @@ export function homeView(st) {
       <div class="hero"><h1>내 당구 <span>점수판</span></h1><p>3구·4구 · 2~4명 경기 · 1인 연습</p></div>
       ${resume}
       <div class="big-actions">
-        <button class="big-btn lime" data-do="go" data-to="setup">경기 시작<span>2~4명</span></button>
-        <button class="big-btn" data-do="go" data-to="practiceSetup">1인 연습<span>목표 이닝·목표 점수</span></button>
+        <button class="big-btn accent" data-do="go" data-to="setup"><i>${ICON.play}</i>경기 시작<span>2~4명</span></button>
+        <button class="big-btn" data-do="go" data-to="practiceSetup"><i>${ICON.target}</i>1인 연습<span>목표 이닝·목표 점수</span></button>
       </div>
       <div class="link-row">
-        <button data-do="go" data-to="history">기록</button>
-        <button data-do="go" data-to="stats">통계</button>
-        <button data-do="go" data-to="players">선수</button>
-        <button data-do="go" data-to="settings">설정</button>
+        <button data-do="go" data-to="history">${ICON.list}기록</button>
+        <button data-do="go" data-to="stats">${ICON.chart}통계</button>
+        <button data-do="go" data-to="players">${ICON.users}선수</button>
+        <button data-do="go" data-to="settings">${ICON.gear}설정</button>
       </div>
       <div class="card">
         <h2>데이터 보관</h2>
@@ -94,7 +112,7 @@ export function setupView(st) {
   const slotHtml = su.slots
     .map((slot, i) => {
       const opts = list
-        .map((p) => `<option value="${p.id}" ${slot.playerId === p.id ? 'selected' : ''} ${used.includes(p.id) && slot.playerId !== p.id ? 'disabled' : ''}>${esc(p.name)} (누적 ${avg3(cumAverage(st, p.id, su.discipline))})</option>`)
+        .map((p) => `<option value="${p.id}" ${slot.playerId === p.id ? 'selected' : ''} ${used.includes(p.id) && slot.playerId !== p.id ? 'disabled' : ''}>${esc(p.name)} (누적 에버리지 ${avg3(cumAverage(st, p.id, su.discipline))})</option>`)
         .join('');
       const value = slot.kind === 'new' ? '__new' : slot.kind === 'guest' ? '__guest' : slot.playerId ?? '';
       let sub = '';
@@ -142,9 +160,57 @@ export function setupView(st) {
         ${su.inningLimit ? `<div class="field"><span>이닝 제한에 닿으면</span>${seg('inningLimitResult', su.inningLimitResult, [['rate', '달성률 높은 쪽 승'], ['draw', '무승부']])}</div>` : ''}
         ${su.discipline === '4b' ? `<div class="field"><span>4구 마무리</span>${seg('finish3c', su.finish3c, [[true, '마무리 3쿠션 사용'], [false, '사용 안 함']])}</div>` : ''}
       </div>
+      ${shotCard(su.shot)}
       ${problems.length ? `<div class="warn">${problems.map(esc).join('<br>')}</div>` : ''}
       <button class="btn primary wide" data-do="start-match" ${problems.length ? 'disabled' : ''}>경기 시작</button>
     </section>`;
+}
+
+/** 이닝 제한시간이 켜져 있으면 5~600초인지 */
+export const shotSecondsOk = (shot) => !shot?.on || (Number.isInteger(shot.seconds) && shot.seconds >= 5 && shot.seconds <= 600);
+
+function shotCard(shot) {
+  if (!shot) return '';
+  const chips = [30, 40, 50, 60];
+  return `
+      <div class="card shot-card ${shot.on ? 'on' : ''}">
+        <div class="card-title"><h2>${ICON.timer}이닝 제한시간</h2>${seg('shot-on', shot.on, [[false, '끄기'], [true, '켜기']])}</div>
+        ${shot.on ? `
+        <div class="field"><span>한 차례에 칠 수 있는 시간</span>
+          <div class="inline chips">
+            ${chips.map((c) => `<button class="chip ${shot.seconds === c ? 'on' : ''}" data-do="set" data-k="shot-secs" data-v="${c}">${c}초</button>`).join('')}
+            <label class="inline small">직접 <input type="number" inputmode="numeric" min="5" max="600" data-ch="shot-secs" value="${shot.seconds}" aria-label="이닝 제한시간(초)"> 초</label>
+          </div>
+        </div>
+        <div class="field"><span>시간 다시 시작</span>${seg('shot-reset', shot.reset, [['turn', '차례마다'], ['score', '득점할 때마다']])}</div>
+        <div class="field"><span>시간이 끝나면</span>${seg('shot-expire', shot.onExpire, [['alert', '알림만'], ['auto', '자동 차례 넘김']])}</div>
+        <div class="muted small">20초·10초 남으면 음성으로 알리고, 0초에 "시간 초과"를 알립니다. 점수판의 원형 다이얼을 누르면 일시정지·다시 시작합니다.</div>`
+        : '<div class="muted small">켜면 한 차례에 칠 수 있는 시간을 초 단위로 정하고, 점수판에 원형 다이얼로 남은 시간을 보여 줍니다.</div>'}
+      </div>`;
+}
+
+/** 점수판의 이닝 제한시간 다이얼. 숫자·고리는 main.js가 0.25초마다 paintShotDial로 고침 */
+function shotDial(size) {
+  return `
+    <button class="shot ${size}" data-do="shot-pause" aria-label="이닝 제한시간, 누르면 일시정지·다시 시작">
+      <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="44"/><circle class="bar" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="100" stroke-dashoffset="0"/></svg>
+      <span class="t"><b>–</b><small>초</small></span>
+    </button>`;
+}
+export function paintShotDial(el, shot, cfg, now, over) {
+  const ms = shotLeftMs(shot, cfg, now);
+  const secs = shotLeftSeconds(shot, cfg, now);
+  const paused = shot?.pausedLeft !== null && shot?.pausedLeft !== undefined;
+  const frac = Math.max(0, Math.min(1, ms / (cfg.seconds * 1000)));
+  el.querySelector('.bar')?.setAttribute('stroke-dashoffset', String(100 * (1 - frac)));
+  const b = el.querySelector('.t b');
+  if (b && b.textContent !== String(secs)) b.textContent = secs;
+  el.classList.toggle('warn', secs <= 10 && secs > 0);
+  el.classList.toggle('out', secs === 0);
+  el.classList.toggle('paused', paused);
+  el.classList.toggle('off', over);
+  const cap = el.parentElement?.querySelector('.shot-cap');
+  if (cap) cap.innerHTML = over ? '' : paused ? `${ICON.play}눌러서 다시 시작` : secs === 0 ? '시간 초과' : `${ICON.pause}눌러서 일시정지`;
 }
 
 export function setupProblems(st) {
@@ -187,7 +253,7 @@ export function practiceSetupView(st) {
         <h2>지난 연습 (${DISC_NAME[ps.discipline]})</h2>
         ${hist.games ? `
         <div class="tiles">
-          <div class="tile"><b>${avg3(hist.average)}</b><span>누적 연습 에버 · ${hist.games}회</span></div>
+          <div class="tile"><b>${avg3(hist.average)}</b><span>누적 연습 에버리지 · ${hist.games}회</span></div>
           <div class="tile"><b>${avg3(last.average)}</b><span>최근 ${fmtDate(last.date, false)}${lastRec?.practiceSuccess === true ? ' · 성공' : lastRec?.practiceSuccess === false ? ' · 실패' : ''}</span></div>
           <div class="tile"><b>${hist.practiceSuccesses}/${hist.practiceJudged}</b><span>목표 성공</span></div>
         </div>` : '<div class="muted">아직 이 종목 연습 기록이 없습니다.</div>'}
@@ -203,14 +269,15 @@ export function practiceSetupView(st) {
         <div class="field"><span>목표 점수</span>
           <div class="inline">
             <input type="number" inputmode="numeric" min="1" placeholder="없음" data-ch="pr-score" value="${ps.targetScore ?? ''}"><span>점</span>
-            ${suggest ? `<button class="btn" data-do="pr-suggest" data-v="${suggest}">내 에버로 정하기 (${suggest}점)</button>` : ''}
+            ${suggest ? `<button class="btn" data-do="pr-suggest" data-v="${suggest}">내 에버리지로 정하기 (${suggest}점)</button>` : ''}
           </div>
         </div>
-        <div class="muted small">${ps.targetInnings && ps.targetScore ? `${ps.targetInnings}이닝 안에 ${ps.targetScore}점을 치면 성공입니다 (필요 에버 ${avg3(ps.targetScore / ps.targetInnings)}).`
+        <div class="muted small">${ps.targetInnings && ps.targetScore ? `${ps.targetInnings}이닝 안에 ${ps.targetScore}점을 치면 성공입니다 (필요 에버리지 ${avg3(ps.targetScore / ps.targetInnings)}).`
           : ps.targetInnings ? `${ps.targetInnings}이닝을 치고 끝냅니다.`
           : ps.targetScore ? `${ps.targetScore}점을 칠 때까지 연습합니다.`
           : '목표 없이 자유롭게 연습하고, 메뉴의 \'연습 끝내기\'로 마칩니다.'}</div>
       </div>
+      ${shotCard(ps.shot)}
       <button class="btn primary wide" data-do="start-practice" ${ok ? '' : 'disabled'}>연습 시작</button>
     </section>`;
 }
@@ -234,24 +301,27 @@ export function boardView(st) {
 
   return `
     <header class="topbar">
-      <span class="badge lime">${DISC_NAME[s.discipline]}</span>
+      <span class="badge accent">${DISC_NAME[s.discipline]}</span>
       <span class="badge">${s.mode === 'practice' ? '1인 연습' : `${n}명 경기`}</span>
       <span class="inning">${inning}이닝${lim ? `<small>/ ${lim}</small>` : ''}</span>
       ${secs !== null ? `<span class="game-clock ${s.over ? 'stopped' : ''}" aria-label="경기 시간"><i></i><b id="game-clock">${fmtClock(secs)}</b></span>` : ''}
       <span class="spacer"></span>
-      <button class="icon-btn" data-do="menu">메뉴</button>
+      ${game.options.shotClock ? shotDial('mini') : ''}
+      <button class="icon-btn" data-do="menu" aria-label="메뉴">${ICON.menu}</button>
     </header>
     ${s.mode === 'practice'
       ? `<section class="practice players" style="--n:1; --big:min(30vmin, 24vw)">${playerCard(st, s, s.players[0], 0)}${practicePanel(st, game, s)}</section>`
-      : `<section class="players" style="--n:${n}; --big:${big}">${s.players.map((pl, i) => playerCard(st, s, pl, i)).join('')}</section>`}
+      : n === 2 && game.options.shotClock
+        ? `<section class="players with-shot" style="--n:2; --big:${big}">${playerCard(st, s, s.players[0], 0)}<div class="shot-box">${shotDial('big')}<span class="shot-cap"></span></div>${playerCard(st, s, s.players[1], 1)}</section>`
+        : `<section class="players" style="--n:${n}; --big:${big}">${s.players.map((pl, i) => playerCard(st, s, pl, i)).join('')}</section>`}
     <footer class="controls ${cur.finishing ? 'finishing' : ''}">
       ${cur.finishing
         ? `<button class="ctrl finish" data-do="act" data-a="finish" ${can(ACTIONS.FINISH)}>마무리 성공</button>`
         : `<button class="ctrl score plus" data-do="act" data-a="score" ${can(ACTIONS.SCORE)} aria-label="득점 1점">+1</button>
            <button class="ctrl score2 plus" data-do="act" data-a="score2" ${can(ACTIONS.SCORE2)} aria-label="득점 2점">+2</button>`}
       <button class="ctrl minus" data-do="act" data-a="minus" ${can(ACTIONS.MINUS)} aria-label="이번 차례 1점 빼기">−1</button>
-      <button class="ctrl turn" data-do="act" data-a="turn" ${can(ACTIONS.TURN)}>${s.mode === 'practice' ? '이닝 끝' : '차례 넘기기'}</button>
-      <button class="ctrl undo" data-do="undo" ${game.actions.length ? '' : 'disabled'}>되돌리기</button>
+      <button class="ctrl turn" data-do="act" data-a="turn" ${can(ACTIONS.TURN)}>${ICON.turn}<small>${s.mode === 'practice' ? '이닝 끝' : '차례 넘기기'}</small></button>
+      <button class="ctrl undo" data-do="undo" ${game.actions.length ? '' : 'disabled'}>${ICON.undo}<small>되돌리기</small></button>
     </footer>
     ${s.over ? gameOverSheet(st, s) : ''}
     ${st.showMenu && !s.over ? menuSheet(st, s) : ''}`;
@@ -263,7 +333,7 @@ function playerCard(st, s, pl, i) {
   const hasTarget = pl.target !== null && pl.target !== undefined;
   const last = pl.inningScores[pl.inningScores.length - 1] ?? 0;
   // 연습은 오른쪽 패널에 연습 누적을 따로 보여 주므로 여기선 경기 누적을 생략
-  const cum = s.mode === 'practice' ? null : pl.guest ? '게스트' : `누적 ${avg3(cumAverage(st, pl.id, s.discipline))}`;
+  const cum = s.mode === 'practice' ? null : pl.guest ? '게스트' : `누적 에버리지 ${avg3(cumAverage(st, pl.id, s.discipline))}`;
   const sub = [hasTarget ? `남은 ${pl.remaining}` : null, cum].filter(Boolean).join(' · ');
   // 칸 누르기: 지금 차례 칸은 득점 +1(마무리 3쿠션 중에는 실수 방지로 아래 버튼만),
   // 다음 차례 선수 칸은 '차례 넘기기'(공격이 끝나면 상대 칸을 눌러 넘김)
@@ -287,7 +357,7 @@ function playerCard(st, s, pl, i) {
         ${isCur ? `<button class="turn-run ${pl.run > 0 ? '' : 'empty'}" data-do="act" data-a="minus" aria-label="이번 차례 ${pl.run}점, 누르면 1점 빼기"><span>이번 차례</span><b>${pl.run}</b></button>` : ''}
       </div>
       <div class="player-stats">
-        ${stat(pl.score, '점수')}${stat(pl.innings, '이닝')}${stat(avg3(pl.average), '에버', 'avg')}${stat(pl.highRun, '하이런')}
+        ${stat(pl.score, '점수')}${stat(pl.innings, '이닝')}${stat(avg3(pl.average), '에버리지', 'avg')}${stat(pl.highRun, '하이런')}
       </div>
     </article>`;
 }
@@ -314,7 +384,7 @@ function practicePanel(st, game, s) {
     <aside class="pr-panel">
       ${goal}
       <div class="pr-compare">
-        <div><b>${avg3(p.average)}</b><span>이번 에버</span></div>
+        <div><b>${avg3(p.average)}</b><span>이번 에버리지</span></div>
         <div><b>${prev ? avg3(prev.average) : '—'}</b><span>지난 연습</span></div>
         <div><b>${hist.games ? avg3(hist.average) : '—'}</b><span>누적 연습${hist.games && p.inningScores.length > 1 ? delta(p.average, hist.average) : ''}</span></div>
       </div>
@@ -335,18 +405,18 @@ function practiceResult(st, s) {
   const hist = practiceStats(st, p.id, s.discipline); // 이번 연습은 아직 저장 전이라 빠져 있음
   const prev = hist.trend.at(-1);
   const badges = [];
-  if (hist.games && p.innings > 0 && p.average > hist.bestGameAverage) badges.push('연습 최고 에버 갱신');
+  if (hist.games && p.innings > 0 && p.average > hist.bestGameAverage) badges.push('연습 최고 에버리지 갱신');
   if (hist.games && p.highRun > hist.highRun) badges.push('연습 최고 하이런 갱신');
   return `
     <div class="pr-result">
       <div class="pr-compare big">
         <div><b>${p.score}</b><span>점수</span></div>
         <div><b>${p.innings}</b><span>이닝</span></div>
-        <div><b>${avg3(p.average)}</b><span>에버</span></div>
+        <div><b>${avg3(p.average)}</b><span>에버리지</span></div>
         <div><b>${p.highRun}</b><span>하이런</span></div>
       </div>
       ${hist.games ? `<div class="muted">지난 연습 ${avg3(prev.average)}${delta(p.average, prev.average)} · 누적 연습 ${avg3(hist.average)}${delta(p.average, hist.average)}</div>` : '<div class="muted">첫 연습 기록입니다.</div>'}
-      ${badges.length ? `<div class="inline" style="justify-content:center">${badges.map((b) => `<span class="tag lime">${b}</span>`).join('')}</div>` : ''}
+      ${badges.length ? `<div class="inline" style="justify-content:center">${badges.map((b) => `<span class="tag accent">${b}</span>`).join('')}</div>` : ''}
     </div>`;
 }
 
@@ -373,7 +443,7 @@ function gameOverSheet(st, s) {
         <h2>${title}</h2>
         <p>${reason}</p>
         ${s.mode === 'practice' ? practiceResult(st, s) : `<table>
-          <tr><th>선수</th><th>점수</th><th>이닝</th><th>에버</th><th>하이런</th></tr>
+          <tr><th>선수</th><th>점수</th><th>이닝</th><th>에버리지</th><th>하이런</th></tr>
           ${s.players.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.score}</td><td>${x.innings}</td><td>${avg3(x.average)}</td><td>${x.highRun}</td></tr>`).join('')}
         </table>`}
         ${s.status === 'abandoned' ? `<label class="check"><input type="checkbox" data-ch="include" ${st.includeAbandoned ? 'checked' : ''}> 통계에 포함</label>` : ''}
@@ -420,7 +490,7 @@ export function recordView(st) {
       ${head(title, st.recordBack ?? 'history')}
       <div class="card">
         <div class="inline">
-          <span class="tag lime">${DISC_NAME[r.discipline]}</span>
+          <span class="tag accent">${DISC_NAME[r.discipline]}</span>
           <span class="tag">${r.mode === 'practice' ? '연습' : '경기'}</span>
           ${r.status === 'abandoned' ? '<span class="tag red">미완료</span>' : ''}
           ${r.includeInStats === false ? '<span class="tag">통계 제외</span>' : ''}
@@ -428,7 +498,7 @@ export function recordView(st) {
         </div>
         ${r.mode === 'practice' && r.practice ? `<div class="muted">목표: ${r.practice.targetInnings ? `${r.practice.targetInnings}이닝 안에 ` : ''}${r.practice.targetScore ? `${r.practice.targetScore}점` : '없음'} · ${r.practiceSuccess === true ? '성공' : r.practiceSuccess === false ? '실패' : '판정 없음'}</div>` : ''}
         <div class="tbl-wrap"><table class="tbl">
-          <tr><th>선수</th><th>결과</th><th>점수</th><th>이닝</th><th>에버</th><th>하이런</th></tr>
+          <tr><th>선수</th><th>결과</th><th>점수</th><th>이닝</th><th>에버리지</th><th>하이런</th></tr>
           ${r.players.map((p) => `<tr><td>${esc(p.name)}${p.guest ? ' <span class="tag">게스트</span>' : ''}</td><td>${RESULT_NAME[p.result] ?? '-'}</td><td>${p.score}${p.target ? `<span class="muted small">/${p.target}</span>` : ''}</td><td>${p.innings}</td><td>${avg3(average(p.score, p.innings))}</td><td>${p.highRun}</td></tr>`).join('')}
         </table></div>
       </div>
@@ -473,7 +543,7 @@ export function historyView(st) {
           return `
             <button class="item" data-do="open-record" data-id="${r.id}">
               <div class="top">
-                <span class="tag lime">${DISC_NAME[r.discipline]}</span>
+                <span class="tag accent">${DISC_NAME[r.discipline]}</span>
                 <b>${r.players.map((p) => `${esc(p.name)} ${p.score}`).join(' · ')}</b>
                 ${r.status === 'abandoned' ? '<span class="tag red">미완료</span>' : ''}
               </div>
@@ -509,7 +579,7 @@ export function statsView(st) {
       <div class="tiles">
         <div class="tile main"><b>${avg3(s.average)}</b><span>누적 에버리지 (총점 ${s.score} ÷ ${s.innings}이닝)</span></div>
         <div class="tile"><b>${avg3(s.recent10Average)}</b><span>최근 10${q.mode === 'match' ? '경기' : '회'}</span></div>
-        <div class="tile"><b>${avg3(s.bestGameAverage)}</b><span>최고 경기 에버</span></div>
+        <div class="tile"><b>${avg3(s.bestGameAverage)}</b><span>최고 경기 에버리지</span></div>
         <div class="tile"><b>${s.highRun}</b><span>최고 하이런</span></div>
         ${q.mode === 'match'
           ? `<div class="tile"><b>${s.wins}승 ${s.losses}패${s.draws ? ` ${s.draws}무` : ''}</b><span>${s.games}경기</span></div>`
@@ -539,8 +609,8 @@ export function statsView(st) {
       <div class="card">
         <h2>지난 구간</h2>
         <div class="tbl-wrap"><table class="tbl">
-          <tr><th>구간</th><th>경기</th><th>에버</th><th>하이런</th></tr>
-          ${periods.map((p, i) => `<tr><td>${p.since ? fmtDate(p.since, false) : '처음'} ~ ${p.until ? fmtDate(p.until, false) : '지금'}${i === periods.length - 1 ? ' <span class="tag lime">현재</span>' : ''}</td><td>${p.games}</td><td>${avg3(p.average)}</td><td>${p.highRun}</td></tr>`).join('')}
+          <tr><th>구간</th><th>경기</th><th>에버리지</th><th>하이런</th></tr>
+          ${periods.map((p, i) => `<tr><td>${p.since ? fmtDate(p.since, false) : '처음'} ~ ${p.until ? fmtDate(p.until, false) : '지금'}${i === periods.length - 1 ? ' <span class="tag accent">현재</span>' : ''}</td><td>${p.games}</td><td>${avg3(p.average)}</td><td>${p.highRun}</td></tr>`).join('')}
         </table></div>
       </div>` : ''}
     </section>`;
@@ -558,14 +628,14 @@ function trendChart(s) {
   const ticks = [];
   for (let v = Math.ceil(minY / step) * step; v <= maxY; v += step) ticks.push(Number(v.toFixed(3)));
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.average).toFixed(1)}`).join(' ');
-  const ink = '#a3e635';
+  const ink = '#ff7a4d';
   return `
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="경기별 에버리지 추이, 누적 ${avg3(s.average)}">
       ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(255,255,255,.12)" stroke-width="1"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="rgba(235,235,245,.6)">${v.toFixed(step < 0.1 ? 2 : 1)}</text>`).join('')}
       <line x1="${L}" x2="${W - R}" y1="${y(s.average)}" y2="${y(s.average)}" stroke="rgba(255,255,255,.55)" stroke-width="1.5" stroke-dasharray="5 4"/>
       <text x="${W - R}" y="${y(s.average) - 6}" text-anchor="end" font-size="12" fill="#f5f5f7">누적 ${avg3(s.average)}</text>
       <path d="${line}" fill="none" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>
-      ${pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.average)}" r="5" fill="${ink}" stroke="#1c1c1e" stroke-width="2"/><circle cx="${x(i)}" cy="${y(p.average)}" r="16" fill="transparent" data-do="tip" data-tip="${esc(`${fmtDate(p.date)} · 에버 ${avg3(p.average)}`)}"/>`).join('')}
+      ${pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.average)}" r="5" fill="${ink}" stroke="#24262c" stroke-width="2"/><circle cx="${x(i)}" cy="${y(p.average)}" r="16" fill="transparent" data-do="tip" data-tip="${esc(`${fmtDate(p.date)} · 에버 ${avg3(p.average)}`)}"/>`).join('')}
       <text x="${L}" y="${H - 10}" font-size="12" fill="rgba(235,235,245,.6)">${fmtDate(pts[0].date, false)}</text>
       ${pts.length > 1 ? `<text x="${W - R}" y="${H - 10}" text-anchor="end" font-size="12" fill="rgba(235,235,245,.6)">${fmtDate(pts[pts.length - 1].date, false)}</text>` : ''}
     </svg>`;
@@ -604,7 +674,7 @@ export function playersView(st) {
               <label class="inline small">3구 수지 <input type="number" inputmode="numeric" min="1" data-ch="pl-3c" data-id="${p.id}" value="${p.targets['3c']}"></label>
               <label class="inline small">4구 수지 <input type="number" inputmode="numeric" min="1" data-ch="pl-4b" data-id="${p.id}" value="${p.targets['4b']}"></label>
             </div>
-            <div class="muted small">누적 에버 3구 ${avg3(cumAverage(st, p.id, '3c'))} · 4구 ${avg3(cumAverage(st, p.id, '4b'))}</div>
+            <div class="muted small">누적 에버리지 3구 ${avg3(cumAverage(st, p.id, '3c'))} · 4구 ${avg3(cumAverage(st, p.id, '4b'))}</div>
             <div class="btn-row">
               <button class="btn" data-do="${p.hidden ? 'unhide-player' : 'hide-player'}" data-id="${p.id}">${p.hidden ? '다시 보이기' : '숨기기'}</button>
               <button class="btn danger" data-do="delete-player" data-id="${p.id}">삭제</button>
@@ -626,6 +696,7 @@ export function settingsView(st) {
     ['turn', '차례', '"홍길동 선수 차례입니다"'],
     ['status', '경기 상황', '마무리 3쿠션, 마지막 이닝, 경기 종료, 연습 결과'],
     ['undo', '되돌리기·−1', '"취소"'],
+    ['shot', '이닝 제한시간', '"20초 남았습니다", "10초 남았습니다", "시간 초과"'],
   ];
   const check = (k, label, desc) => `
     <label class="toggle-row"><input type="checkbox" data-ch="voice-flag" data-k="${k}" ${v[k] ? 'checked' : ''} ${v.enabled ? '' : 'disabled'}>
@@ -664,6 +735,6 @@ export function settingsView(st) {
         <label class="toggle-row"><input type="checkbox" data-ch="lock-landscape" ${st.display.lockLandscape ? 'checked' : ''}>
           <span><b>경기 중 가로로 고정</b><small>안드로이드에서 홈 화면에 설치한 앱으로 열 때만 동작합니다. 아이폰은 휴대폰을 돌리는 대로 따라갑니다.</small></span></label>
       </div>
-      <div class="muted small">득점·남은 점수·파울 같은 안내는 앱에 넣어 둔 여성 음성(SunHi) 파일이라 인터넷 없이, 어느 기기에서나 같은 목소리로 나옵니다.</div>
+      <div class="muted small">득점·남은 점수·남은 시간 같은 안내는 앱에 넣어 둔 여성 음성(SunHi) 파일이라 인터넷 없이, 어느 기기에서나 같은 목소리로 나옵니다.</div>
     </section>`;
 }

@@ -1,4 +1,4 @@
-"""앱 아이콘 만들기: 검은 바탕 + 라임 공과 흰 공 (글래스 느낌의 반사광).
+"""앱 아이콘 만들기: 짙은 회색 바탕 + 오렌지 공과 흰 공 (다크 뉴모피즘).
 실행: py tools/make_icons.py  →  icons/ 폴더에 PNG 저장
 """
 from pathlib import Path
@@ -20,10 +20,10 @@ def ball(img, cx, cy, r, color, shade):
 
 
 def draw(maskable):
-    img = Image.new('RGBA', (S, S), (0, 0, 0, 255))
-    # 은은한 라임 빛(앱 바탕과 같은 느낌)
+    img = Image.new('RGBA', (S, S), (32, 34, 39, 255))
+    # 은은한 오렌지 빛
     glow = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse([-S * .2, -S * .35, S * .8, S * .55], fill=(163, 230, 53, 70))
+    ImageDraw.Draw(glow).ellipse([-S * .2, -S * .35, S * .8, S * .55], fill=(255, 110, 70, 60))
     img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(S * .12)))
     k = .78 if maskable else 1.0  # 마스크 아이콘은 가장자리가 잘려도 되게 안쪽으로
     c = S / 2
@@ -34,7 +34,7 @@ def draw(maskable):
         sd.ellipse([x - r, y + r * .75, x + r, y + r * 1.05], fill=(0, 0, 0, 160))
     img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(20)))
     ball(img, c + 190 * k, c + 150 * k, 170 * k, (240, 240, 244, 255), (150, 150, 158, 255))
-    ball(img, c - 120 * k, c + 40 * k, 250 * k, (190, 242, 100, 255), (101, 163, 13, 255))
+    ball(img, c - 120 * k, c + 40 * k, 250 * k, (255, 128, 84, 255), (200, 60, 30, 255))
     return img
 
 

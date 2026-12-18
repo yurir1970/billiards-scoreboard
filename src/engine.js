@@ -23,7 +23,11 @@ const DEFAULT_OPTIONS = Object.freeze({
   inningLimit: null, // 이닝 제한 (null = 없음)
   inningLimitResult: 'rate', // 이닝 제한 도달 시: 'rate' = 달성률(점수÷목표) 높은 쪽 승, 'draw' = 무조건 무승부
   foulEndsTurn: true, // 파울을 누르면 차례도 자동으로 넘어감
+  shotClock: null, // 이닝 제한시간 (null = 없음). { seconds, reset: 'turn'|'score', onExpire: 'alert'|'auto' }
 });
+
+export const SHOT_RESETS = ['turn', 'score']; // 시간을 다시 재는 때: 차례마다 / 득점할 때마다
+export const SHOT_EXPIRES = ['alert', 'auto']; // 시간이 끝나면: 알림만 / 자동 차례 넘김
 
 /**
  * 경기 설정을 만들고 검사합니다. 문제가 있으면 오류를 던집니다.
@@ -31,7 +35,7 @@ const DEFAULT_OPTIONS = Object.freeze({
  *   mode: 'match' | 'practice'
  *   discipline: '3c' | '4b'
  *   players: [{ id, name, target, guest? }]  (경기 2~4명, 연습 1명, 차례 순서대로)
- *   options: { finish3c, inningLimit, inningLimitResult, foulEndsTurn }
+ *   options: { finish3c, inningLimit, inningLimitResult, foulEndsTurn, shotClock }
  *   practice: { targetInnings, targetScore }  (연습일 때만)
  */
 export function createGame(input) {
@@ -89,6 +93,12 @@ export function createGame(input) {
     throw new Error('이닝 제한은 1 이상의 정수여야 합니다.');
   }
   if (!['rate', 'draw'].includes(options.inningLimitResult)) throw new Error('이닝 제한 결과 방식이 올바르지 않습니다.');
+  if (options.shotClock) {
+    const c = options.shotClock;
+    if (!(Number.isInteger(c.seconds) && c.seconds >= 5 && c.seconds <= 600)) throw new Error('이닝 제한시간은 5~600초로 입력해 주세요.');
+    if (!SHOT_RESETS.includes(c.reset ?? 'turn') || !SHOT_EXPIRES.includes(c.onExpire ?? 'alert')) throw new Error('이닝 제한시간 설정이 올바르지 않습니다.');
+    options.shotClock = { seconds: c.seconds, reset: c.reset ?? 'turn', onExpire: c.onExpire ?? 'alert' };
+  } else options.shotClock = null;
 
   return { mode, discipline, players, options, practice, actions: [] };
 }

@@ -5,6 +5,7 @@ import { makePlayer, findByName, cleanTargets, playerHasRecords, recordsToCsv, m
 import { db, requestPersistence } from './db.js';
 import { announce, DEFAULT_VOICE } from '../voice.js';
 import * as speaker from './speaker.js';
+import { freshShot, toggleShotPause, resetsShot, tickShot } from '../shotclock.js';
 import * as V from './views.js';
 
 const app = document.getElementById('app');
@@ -26,6 +27,7 @@ const st = {
   showHiddenPlayers: false,
   voice: { ...DEFAULT_VOICE },
   display: { lockLandscape: true }, // 경기 중 가로 고정(설치한 앱에서만 동작)
+  shotPrefs: { on: false, seconds: 40, reset: 'turn', onExpire: 'alert' }, // 이닝 제한시간: 지난번 고른 값으로 시작
 };
 
 const VIEWS = {
@@ -45,12 +47,14 @@ function render() {
   if (st.view === 'board' && !st.current) st.view = 'home';
   app.className = st.view === 'board' ? 'is-board' : '';
   app.innerHTML = (VIEWS[st.view] ?? fn)(st);
+  if (st.view === 'board') paintShot();
 }
 
 // ── 화면 이동 (휴대폰 '뒤로' 버튼도 동작) ──
 function go(view, { replace = false } = {}) {
   if (view === 'setup' && !st.setup) st.setup = freshSetup();
   if (view === 'practiceSetup' && !st.practiceSetup) st.practiceSetup = { playerId: null, discipline: '3c', targetInnings: 20, targetScore: null };
+  if (view === 'practiceSetup' && !st.practiceSetup.shot) st.practiceSetup.shot = { ...st.shotPrefs };
   st.view = view;
   st.showMenu = false;
   history[replace ? 'replaceState' : 'pushState']({ view }, '');
@@ -77,7 +81,7 @@ function toast(msg) {
 
 // ── 경기 설정 ─────────────────────────
 function freshSetup() {
-  return { discipline: '3c', slots: [emptySlot(), emptySlot()], inningLimit: null, inningLimitResult: 'rate', finish3c: true, foulEndsTurn: true };
+  return { discipline: '3c', slots: [emptySlot(), emptySlot()], inningLimit: null, inningLimitResult: 'rate', finish3c: true, foulEndsTurn: true, shot: { ...st.shotPrefs } };
 }
 function emptySlot() {
   return { kind: 'player', playerId: null, target: null, newName: '', guestName: '' };
@@ -86,6 +90,15 @@ function defaultTarget(playerId, discipline) {
   const p = st.players.find((x) => x.id === playerId);
   return p ? p.targets[discipline] : discipline === '3c' ? 20 : 15;
 }
+/** 설정 화면의 이닝 제한시간 → 엔진 옵션. 고른 값은 다음 설정 화면에도 그대로 */
+function shotOption(shot) {
+  st.shotPrefs = { ...shot };
+  db.setMeta('shotPrefs', st.shotPrefs).catch(() => {});
+  return shot.on ? { seconds: shot.seconds, reset: shot.reset, onExpire: shot.onExpire } : null;
+}
+/** 지금 보고 있는 설정 화면(경기 또는 연습)의 이닝 제한시간 */
+const shotTarget = () => (st.view === 'practiceSetup' ? st.practiceSetup : st.setup).shot;
+
 const intOrNull = (v) => {
   const n = Number(v);
   return v === '' || v === null || !Number.isInteger(n) || n <= 0 ? null : n;
@@ -129,7 +142,8 @@ async function startMatch() {
     const p = st.players.find((x) => x.id === s.playerId);
     return { id: p.id, name: p.name, target: s.target };
   });
-  const options = { inningLimit: su.inningLimit, inningLimitResult: su.inningLimitResult, foulEndsTurn: su.foulEndsTurn };
+  if (!V.shotSecondsOk(su.shot)) return toast('이닝 제한시간은 5~600초로 입력해 주세요.');
+  const options = { inningLimit: su.inningLimit, inningLimitResult: su.inningLimitResult, foulEndsTurn: su.foulEndsTurn, shotClock: shotOption(su.shot) };
   if (su.discipline === '4b') options.finish3c = su.finish3c;
   await beginGame(createGame({ mode: 'match', discipline: su.discipline, players, options }));
 }
@@ -138,7 +152,8 @@ async function startPractice() {
   const ps = st.practiceSetup;
   const p = st.players.find((x) => x.id === ps.playerId);
   if (!p) return toast('선수를 지정해 주세요.');
-  const options = {};
+  if (!V.shotSecondsOk(ps.shot)) return toast('이닝 제한시간은 5~600초로 입력해 주세요.');
+  const options = { shotClock: shotOption(ps.shot) };
   db.setMeta('practiceSetup', { ...ps }).catch(() => {}); // 다음 연습 때 같은 설정으로 시작
   await beginGame(createGame({
     mode: 'practice',
@@ -150,7 +165,7 @@ async function startPractice() {
 }
 
 async function beginGame(game, { replace = false } = {}) {
-  st.current = { id: newId('r'), game, startedAt: Date.now(), endedAt: null };
+  st.current = { id: newId('r'), game, startedAt: Date.now(), endedAt: null, shot: game.options.shotClock ? freshShot(Date.now()) : null };
   st.includeAbandoned = true;
   st.showMenu = false;
   await saveCurrent();
@@ -166,7 +181,8 @@ function saveCurrent() {
   return saving;
 }
 
-function act(action) {
+/** prefix: 동작 안내 앞에 붙일 음성(예: 시간 초과 뒤 자동 차례 넘김) */
+function act(action, prefix = []) {
   if (!st.current) return;
   try {
     st.current = { ...st.current, game: apply(st.current.game, action) };
@@ -175,8 +191,9 @@ function act(action) {
   }
   const s = computeState(st.current.game);
   if (s.over && !st.current.endedAt) st.current = { ...st.current, endedAt: Date.now() }; // 경기 시간 멈춤
+  if (resetsShot(action, st.current.game.options.shotClock)) st.current = { ...st.current, shot: freshShot(Date.now()) };
   if (navigator.vibrate) navigator.vibrate(action === ACTIONS.MINUS ? [30, 40, 30] : 25);
-  speaker.speak(announce(s, action, st.voice));
+  speaker.speak([...prefix, ...announce(s, action, st.voice)]);
   st.showMenu = false;
   saveCurrent();
   render();
@@ -186,6 +203,7 @@ function doUndo() {
   if (!st.current?.game.actions.length) return;
   st.current = { ...st.current, game: undo(st.current.game) };
   if (!computeState(st.current.game).over) st.current = { ...st.current, endedAt: null }; // 종료를 취소하면 시계 다시 감
+  if (resetsShot('undo', st.current.game.options.shotClock)) st.current = { ...st.current, shot: freshShot(Date.now()) };
   speaker.speak(announce(computeState(st.current.game), 'undo', st.voice));
   saveCurrent();
   render();
@@ -339,6 +357,10 @@ const SETTERS = {
   inningLimitResult(v) { st.setup.inningLimitResult = v; },
   finish3c(v) { st.setup.finish3c = v === 'true'; },
   foulEndsTurn(v) { st.setup.foulEndsTurn = v === 'true'; },
+  'shot-on'(v) { shotTarget().on = v === 'true'; },
+  'shot-secs'(v) { shotTarget().seconds = Number(v); },
+  'shot-reset'(v) { shotTarget().reset = v; },
+  'shot-expire'(v) { shotTarget().onExpire = v; },
   'voice-enabled'(v) { setVoice({ enabled: v === 'true' }); },
   'pr-discipline'(v) { st.practiceSetup.discipline = v; },
   'pr-innings'(v) { st.practiceSetup.targetInnings = v === '' || v === 'custom' ? null : Number(v); },
@@ -354,11 +376,21 @@ app.addEventListener('click', async (e) => {
   switch (d.do) {
     case 'go': return go(d.to);
     case 'set': SETTERS[d.k]?.(d.v); return render();
-    case 'resume': return go('board');
+    case 'resume':
+      // 홈에 나가 있던 동안의 시간은 세지 않고 이번 차례 시간을 처음부터
+      if (st.current.shot) { st.current = { ...st.current, shot: freshShot(Date.now()) }; saveCurrent(); }
+      return go('board');
     case 'discard-current': return discardCurrent();
     // 점수판
     case 'act': return act(d.a);
     case 'undo': return doUndo();
+    case 'shot-pause': {
+      const cfg = st.current?.game.options.shotClock;
+      if (!cfg || st.current.shot?.expired) return;
+      st.current = { ...st.current, shot: toggleShotPause(st.current.shot, cfg, Date.now()) };
+      saveCurrent();
+      return paintShot();
+    }
     case 'menu': st.showMenu = true; return render();
     case 'close-menu': st.showMenu = false; return render();
     case 'save-game': return saveGame();
@@ -421,6 +453,11 @@ app.addEventListener('input', (e) => {
       return;
     }
     case 'pr-score': st.practiceSetup.targetScore = intOrNull(el.value); return;
+    case 'shot-secs': {
+      shotTarget().seconds = Number(el.value);
+      app.querySelectorAll('.chips [data-k="shot-secs"]').forEach((b) => b.classList.toggle('on', b.dataset.v === el.value));
+      return;
+    }
   }
 });
 
@@ -496,14 +533,41 @@ document.addEventListener('keydown', (e) => {
   act(action === ACTIONS.SCORE && s.players[s.current]?.finishing ? ACTIONS.FINISH : action);
 });
 
-// ── 경기 시간 ─────────────────────────
-// 점수판 위 가운데 시계를 1초마다 고침(화면 전체를 다시 그리지 않고 글자만)
+// ── 경기 시간·이닝 제한시간 ───────────
+// 점수판 시계를 자주 고침(화면 전체를 다시 그리지 않고 글자·다이얼만)
+function paintShot() {
+  const cfg = st.current?.game.options.shotClock;
+  if (!cfg) return;
+  const over = computeState(st.current.game).over;
+  for (const el of app.querySelectorAll('.shot')) V.paintShotDial(el, st.current.shot, cfg, Date.now(), over);
+}
 setInterval(() => {
-  if (st.view !== 'board' || !st.current) return;
+  if (!st.current) return;
+  const cfg = st.current.game.options.shotClock;
+  // 시간이 끝났는지는 점수판을 보고 있을 때만 셈(홈에 나가 있는 동안 자동으로 차례가 넘어가지 않게)
+  if (cfg && st.view === 'board' && !st.showMenu && !computeState(st.current.game).over) {
+    const tick = tickShot(st.current.shot, cfg, Date.now());
+    const { shot, event } = tick;
+    if (event) {
+      st.current = { ...st.current, shot };
+      saveCurrent();
+      const sayShot = st.voice.enabled && st.voice.shot;
+      if (event === 'warn') {
+        if (sayShot) speaker.speak([{ file: `shot_${tick.seconds}` }]);
+      } else if (cfg.onExpire === 'auto') {
+        return act(ACTIONS.TURN, sayShot ? [{ file: 'shot_over' }] : []);
+      } else {
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        if (sayShot) speaker.speak([{ file: 'shot_over' }]);
+      }
+    }
+  }
+  if (st.view !== 'board') return;
   const el = app.querySelector('#game-clock');
   const secs = V.gameSeconds(st.current);
   if (el && secs !== null) el.textContent = V.fmtClock(secs);
-}, 1000);
+  paintShot();
+}, 250);
 
 // ── 화면 방향 ─────────────────────────
 // 안드로이드에 설치한 앱에서는 점수판을 가로로 고정합니다. 아이폰·일반 브라우저 탭은 지원하지 않아 그냥 넘어갑니다.
@@ -526,7 +590,7 @@ document.addEventListener('pointerdown', () => {
   speaker.unlock();
   if (unlocked) return;
   unlocked = true;
-  const keys = ['undo', 'next_inning', 'finishing', 'test'];
+  const keys = ['undo', 'next_inning', 'finishing', 'test', 'shot_20', 'shot_10', 'shot_over'];
   for (let n = 1; n <= 15; n++) keys.push(`run_${n}`);
   for (let n = 1; n <= 30; n++) keys.push(`left_${n}`);
   for (let k = 1; k <= 4; k++) keys.push(`turn_${k}`);
@@ -539,10 +603,11 @@ if ('speechSynthesis' in window) {
 // ── 시작 ─────────────────────────────
 async function init() {
   try {
-    const [players, records, resets, current, practiceSetup, voice, display] = await Promise.all([db.getAll('players'), db.getAll('records'), db.getAll('resets'), db.getMeta('current'), db.getMeta('practiceSetup'), db.getMeta('voice'), db.getMeta('display')]);
+    const [players, records, resets, current, practiceSetup, voice, display, shotPrefs] = await Promise.all([db.getAll('players'), db.getAll('records'), db.getAll('resets'), db.getMeta('current'), db.getMeta('practiceSetup'), db.getMeta('voice'), db.getMeta('display'), db.getMeta('shotPrefs')]);
     Object.assign(st, { players, records, resets, current });
     st.voice = { ...DEFAULT_VOICE, ...(voice ?? {}) };
     st.display = { ...st.display, ...(display ?? {}) };
+    st.shotPrefs = { ...st.shotPrefs, ...(shotPrefs ?? {}) };
     speaker.configure(st.voice);
     if (practiceSetup) {
       const alive = players.some((p) => p.id === practiceSetup.playerId && !p.hidden);
