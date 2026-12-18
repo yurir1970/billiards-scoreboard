@@ -118,26 +118,29 @@ input, select, textarea { font: inherit; color: inherit; user-select: text; -web
   position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr); /* 안의 글자가 길어도 칸 너비를 넘지 않게 */
   min-height: 0;
   padding: 12px 16px;
   border-radius: var(--radius);
   overflow: hidden;
   transition: box-shadow .2s, transform .08s;
+  /* 칸 안의 글자 크기를 화면이 아니라 '칸 너비'에 맞춤(갤럭시 폴드처럼 정사각형에 가까운 화면 대응) */
+  container-type: inline-size;
 }
 /* 지금 차례 칸: 굵은 오렌지 테두리 + 은은한 빛 */
 .player.current { box-shadow: var(--out), inset 0 0 0 3px var(--accent), 0 0 26px rgba(255, 98, 55, .32); }
 .player.winner { box-shadow: var(--out), inset 0 0 0 3px var(--accent); }
 
 .player-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.player-name { font-weight: 800; font-size: clamp(16px, 3.2vmin, 30px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player-name { font-weight: 800; font-size: clamp(15px, min(3.2vmin, 7cqi), 30px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-target { color: var(--muted); font-size: clamp(12px, 2vmin, 15px); font-weight: 600; white-space: nowrap; }
 .player.tappable { cursor: pointer; }
 .player.tappable:active { transform: scale(.985); }
 .turn-tag { margin-left: auto; color: #fff; background: var(--grad); box-shadow: var(--glow); border-radius: 999px; padding: 3px 11px; font-size: 12px; font-weight: 800; white-space: nowrap; }
 
 .player-main { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; line-height: 1; }
-.remaining-label { color: var(--muted); font-size: clamp(24px, 4vmin, 32px); font-weight: 600; margin-bottom: .2em; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.remaining { font-weight: 800; font-variant-numeric: tabular-nums; font-size: var(--big); letter-spacing: -0.03em; }
+.remaining-label { color: var(--muted); font-size: clamp(13px, 6.6cqi, 32px); font-weight: 600; margin-bottom: .2em; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.remaining { font-weight: 800; font-variant-numeric: tabular-nums; font-size: min(var(--big), 44cqi); letter-spacing: -0.03em; }
 .player.current .remaining { color: #fff; }
 .player:not(.current) .remaining { color: #5f636d; }
 .finishing-tag { margin-top: .4em; color: var(--accent-text); font-weight: 800; font-size: clamp(14px, 2.6vmin, 22px); }
