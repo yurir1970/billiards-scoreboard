@@ -57,12 +57,12 @@ input, select, textarea { font: inherit; color: inherit; user-select: text; -web
 .topbar { display: flex; align-items: center; gap: 10px; min-height: 40px; position: relative; }
 /* 경기 시간: 위 줄 가운데 */
 .game-clock { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 7px;
-  font-weight: 700; font-size: clamp(16px, 3vmin, 22px); font-variant-numeric: tabular-nums; pointer-events: none; }
-.game-clock i { width: 8px; height: 8px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 8px var(--lime); animation: blink 2s infinite; }
+  font-weight: 800; font-size: clamp(24px, 6vmin, 34px); line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; pointer-events: none; }
+.game-clock i { width: 10px; height: 10px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 8px var(--lime); animation: blink 2s infinite; }
 .game-clock.stopped i { background: var(--muted); box-shadow: none; animation: none; }
 @keyframes blink { 50% { opacity: .25; } }
 /* 폭이 좁은 세로 화면은 가운데 고정 대신 이닝 옆에 이어서(글자가 겹치지 않게) */
-@media (max-width: 560px) { .game-clock { position: static; transform: none; font-size: 16px; } }
+@media (max-width: 560px) { .game-clock { position: static; transform: none; font-size: 22px; } .topbar { gap: 8px; } }
 .badge { padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 15px; box-shadow: var(--shine); }
 .badge.lime { background: var(--lime); border-color: transparent; color: #142300; }
 .topbar .spacer { flex: 1; }
