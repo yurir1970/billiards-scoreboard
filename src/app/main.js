@@ -28,7 +28,11 @@ const st = {
   voice: { ...DEFAULT_VOICE },
   display: { lockLandscape: true }, // 경기 중 가로 고정(설치한 앱에서만 동작)
   shotPrefs: { on: false, seconds: 40, reset: 'turn', onExpire: 'alert' }, // 이닝 제한시간: 지난번 고른 값으로 시작
+  mascot: { on: true, talk: true, walk: true }, // 캐릭터 큐볼이: 보이기, 말풍선, 버튼까지 걸어가 눌러 주기
 };
+
+// 캐릭터(3D)는 앱이 뜬 뒤 따로 불러옴. 못 불러오거나 3D를 못 그리는 기기면 캐릭터 없이 동작.
+let mascot = null;
 
 const VIEWS = {
   home: V.homeView,
@@ -48,6 +52,36 @@ function render() {
   app.className = st.view === 'board' ? 'is-board' : '';
   app.innerHTML = (VIEWS[st.view] ?? fn)(st);
   if (st.view === 'board') paintShot();
+  syncMascot();
+}
+
+// ── 캐릭터 ────────────────────────────
+function syncMascot() {
+  if (!mascot) return;
+  if (st.view === 'home') return mascot.sync('home', { stage: app.querySelector('#mascot-stage') });
+  if (st.view === 'board' && st.current) {
+    const s = computeState(st.current.game);
+    const solo = s.players.length < 2;
+    return mascot.sync('board', { app, cur: s.current, n: s.players.length, name: solo ? null : s.players[s.current].name, front: s.over });
+  }
+  mascot.sync('other');
+}
+/** 점수판 동작에 맞춰 캐릭터가 반응 (차례가 바뀌면 syncMascot이 옆 칸으로 옮김) */
+function mascotReact(action, s0, s) {
+  if (!mascot) return;
+  if (s.over && !s0.over) {
+    if (s.status === 'abandoned') return;
+    if (s.mode === 'practice') return mascot.react(s.practiceSuccess ? 'win' : 'bow', { text: s.practiceSuccess ? '목표 달성!' : '수고했어요' });
+    if (s.draw) return mascot.react('bow', { text: '무승부!' });
+    const w = s.players.find((x) => x.id === s.winnerIds[0]);
+    return mascot.react('win', { text: `${w?.name ?? ''} 승리!` });
+  }
+  const p = s.players[s.current];
+  if (action === ACTIONS.SCORE || action === ACTIONS.SCORE2) {
+    if (p.run > 0 && p.run % 5 === 0) return mascot.react('celebrate', { text: `이번 차례 ${p.run}점!` });
+    return mascot.react(action === ACTIONS.SCORE2 ? 'spin' : 'fist', { float: action === ACTIONS.SCORE2 ? '+2' : '+1' });
+  }
+  if (action === ACTIONS.MINUS) return mascot.react('scratch', { float: '−1' });
 }
 
 // ── 화면 이동 (휴대폰 '뒤로' 버튼도 동작) ──
@@ -184,6 +218,7 @@ function saveCurrent() {
 /** prefix: 동작 안내 앞에 붙일 음성(예: 시간 초과 뒤 자동 차례 넘김) */
 function act(action, prefix = []) {
   if (!st.current) return;
+  const s0 = computeState(st.current.game);
   try {
     st.current = { ...st.current, game: apply(st.current.game, action) };
   } catch {
@@ -197,16 +232,19 @@ function act(action, prefix = []) {
   st.showMenu = false;
   saveCurrent();
   render();
+  mascotReact(action, s0, s);
 }
 
 function doUndo() {
   if (!st.current?.game.actions.length) return;
+  const before = computeState(st.current.game).current;
   st.current = { ...st.current, game: undo(st.current.game) };
   if (!computeState(st.current.game).over) st.current = { ...st.current, endedAt: null }; // 종료를 취소하면 시계 다시 감
   if (resetsShot('undo', st.current.game.options.shotClock)) st.current = { ...st.current, shot: freshShot(Date.now()) };
   speaker.speak(announce(computeState(st.current.game), 'undo', st.voice));
   saveCurrent();
   render();
+  if (mascot && computeState(st.current.game).current === before) mascot.react('rewind');
 }
 
 async function saveGame({ again = false } = {}) {
@@ -373,6 +411,11 @@ app.addEventListener('click', async (e) => {
   const btn = e.target.closest('[data-do]');
   if (!btn || btn.disabled) return;
   const d = btn.dataset;
+  // 홈 버튼: 캐릭터가 걸어가 눌러 준 뒤 실행(걷는 중에 다른 버튼을 누르면 바로 실행)
+  if (st.view === 'home' && mascot && (d.do === 'go' || d.do === 'resume') && !btn.dataset.mascotRun) {
+    if (mascot.busy) mascot.cancel();
+    else if (mascot.pressThen(btn, () => { btn.dataset.mascotRun = '1'; btn.click(); })) return;
+  }
   switch (d.do) {
     case 'go': return go(d.to);
     case 'set': SETTERS[d.k]?.(d.v); return render();
@@ -511,6 +554,11 @@ app.addEventListener('change', async (e) => {
     case 'show-hidden': st.showHiddenPlayers = el.checked; return render();
     case 'voice-flag': setVoice({ [el.dataset.k]: el.checked }); return render();
     case 'voice-tts': setVoice({ ttsVoice: el.value || null }); return;
+    case 'mascot-flag':
+      st.mascot = { ...st.mascot, [el.dataset.k]: el.checked };
+      mascot?.setPrefs(st.mascot);
+      db.setMeta('mascot', st.mascot).catch(() => {});
+      return render();
     case 'lock-landscape':
       st.display = { ...st.display, lockLandscape: el.checked };
       db.setMeta('display', st.display).catch(() => {});
@@ -554,11 +602,13 @@ setInterval(() => {
       const sayShot = st.voice.enabled && st.voice.shot;
       if (event === 'warn') {
         if (sayShot) speaker.speak([{ file: `shot_${tick.seconds}` }]);
+        if (tick.seconds === 10) mascot?.react('nervous');
       } else if (cfg.onExpire === 'auto') {
         return act(ACTIONS.TURN, sayShot ? [{ file: 'shot_over' }] : []);
       } else {
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
         if (sayShot) speaker.speak([{ file: 'shot_over' }]);
+        mascot?.react('surprise');
       }
     }
   }
@@ -603,11 +653,12 @@ if ('speechSynthesis' in window) {
 // ── 시작 ─────────────────────────────
 async function init() {
   try {
-    const [players, records, resets, current, practiceSetup, voice, display, shotPrefs] = await Promise.all([db.getAll('players'), db.getAll('records'), db.getAll('resets'), db.getMeta('current'), db.getMeta('practiceSetup'), db.getMeta('voice'), db.getMeta('display'), db.getMeta('shotPrefs')]);
+    const [players, records, resets, current, practiceSetup, voice, display, shotPrefs, mascotPrefs] = await Promise.all([db.getAll('players'), db.getAll('records'), db.getAll('resets'), db.getMeta('current'), db.getMeta('practiceSetup'), db.getMeta('voice'), db.getMeta('display'), db.getMeta('shotPrefs'), db.getMeta('mascot')]);
     Object.assign(st, { players, records, resets, current });
     st.voice = { ...DEFAULT_VOICE, ...(voice ?? {}) };
     st.display = { ...st.display, ...(display ?? {}) };
     st.shotPrefs = { ...st.shotPrefs, ...(shotPrefs ?? {}) };
+    st.mascot = { ...st.mascot, ...(mascotPrefs ?? {}) };
     speaker.configure(st.voice);
     if (practiceSetup) {
       const alive = players.some((p) => p.id === practiceSetup.playerId && !p.hidden);
@@ -621,6 +672,9 @@ async function init() {
   st.view = 'home';
   history.replaceState({ view: 'home' }, '');
   render();
+  import('./mascot.js')
+    .then((m) => { mascot = m.createMascot(); mascot?.setPrefs(st.mascot); syncMascot(); })
+    .catch(() => { /* 캐릭터 없이 동작 */ });
 }
 init();
 

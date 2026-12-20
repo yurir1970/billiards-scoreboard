@@ -78,7 +78,7 @@ export function homeView(st) {
   }
   return `
     <section class="page">
-      <div class="hero"><h1>내 당구 <span>점수판</span></h1><p>3구·4구 · 2~4명 경기 · 1인 연습</p></div>
+      <div class="hero"><div><h1>내 당구 <span>점수판</span></h1><p>3구·4구 · 2~4명 경기 · 1인 연습</p></div>${st.mascot?.on ? '<div class="mascot-stage" id="mascot-stage" aria-hidden="true"></div>' : ''}</div>
       ${resume}
       <div class="big-actions">
         <button class="big-btn accent" data-do="go" data-to="setup"><i>${ICON.play}</i>경기 시작<span>2~4명</span></button>
@@ -729,6 +729,15 @@ export function settingsView(st) {
           </div>
           <div class="btn-row"><button class="btn" data-do="voice-test-name">이름 안내 들어 보기</button></div>`
         : '<div class="muted small">이 기기에서 한국어 휴대폰 음성을 찾지 못했습니다. 이름 대신 번호로 부릅니다. (휴대폰 설정 → 텍스트 음성 변환에서 한국어를 받으면 쓸 수 있습니다.)</div>'}
+      </div>
+      <div class="card">
+        <h2>캐릭터 큐볼이</h2>
+        <label class="toggle-row"><input type="checkbox" data-ch="mascot-flag" data-k="on" ${st.mascot.on ? 'checked' : ''}>
+          <span><b>캐릭터 보이기</b><small>홈 화면과 점수판에 3D 캐릭터가 나옵니다. 점수판에서는 지금 차례 선수 칸 위에 서 있습니다.</small></span></label>
+        <label class="toggle-row"><input type="checkbox" data-ch="mascot-flag" data-k="walk" ${st.mascot.walk ? 'checked' : ''} ${st.mascot.on ? '' : 'disabled'}>
+          <span><b>버튼까지 걸어가 눌러 주기</b><small>홈 화면에서 버튼을 누르면 캐릭터가 걸어가 눌러 준 뒤 이동합니다(1초쯤). 끄면 바로 이동합니다.</small></span></label>
+        <label class="toggle-row"><input type="checkbox" data-ch="mascot-flag" data-k="talk" ${st.mascot.talk ? 'checked' : ''} ${st.mascot.on ? '' : 'disabled'}>
+          <span><b>말풍선</b><small>"안녕하세요!", "홍길동 차례!" 같은 짧은 말을 띄웁니다.</small></span></label>
       </div>
       <div class="card">
         <h2>화면</h2>
