@@ -78,3 +78,13 @@ test('안내에 쓰는 모든 음성 파일이 실제로 만들어져 있음', (
   for (let k = 1; k <= 4; k++) needed.push(`turn_${k}`, `win_${k}`);
   for (const k of needed) assert.ok(keys.has(k), `${k} 파일 없음`);
 });
+
+test('선공 바꾸기 안내: 새 선공 이름(이름 끄면 1번 선수 파일)', async () => {
+  const { rotateFirst } = await import('../src/engine.js');
+  const { announce: say, DEFAULT_VOICE: D } = await import('../src/voice.js');
+  const g = rotateFirst(createGame({ mode: 'match', discipline: '3c', players: [{ id: 'a', name: '가', target: 10 }, { id: 'b', name: '나', target: 10 }] }));
+  const s = computeState(g);
+  assert.deepEqual(say(s, 'first', { ...D, names: true }), [{ tts: '나 선수 선공입니다', fallback: 'turn_1' }]);
+  assert.deepEqual(say(s, 'first', { ...D, names: false }), [{ file: 'turn_1' }]);
+  assert.deepEqual(say(s, 'first', { ...D, turn: false }), []);
+});

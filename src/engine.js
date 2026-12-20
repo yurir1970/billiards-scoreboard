@@ -113,6 +113,29 @@ export function apply(game, action) {
   return { ...game, actions: [...game.actions, action] };
 }
 
+/** 선공을 바꿀 수 있는지: 경기(2~4명)이고 아직 아무 동작도 없을 때(첫 득점·차례 넘김 전)만 */
+export function canRotateFirst(game) {
+  return game.mode === 'match' && game.actions.length === 0 && game.players.length >= 2;
+}
+
+/**
+ * 선공 바꾸기: 차례 순서를 한 칸 돌립니다(김→이→박 ⇒ 이→박→김).
+ * 칸이 앉은 자리는 그대로 두도록 처음 순서를 seats(선수 id 목록)에 남겨 둡니다.
+ */
+export function rotateFirst(game) {
+  if (!canRotateFirst(game)) throw new Error('선공은 첫 동작 전에만 바꿀 수 있습니다.');
+  const seats = game.seats ?? game.players.map((p) => p.id);
+  return { ...game, seats, players: [...game.players.slice(1), game.players[0]] };
+}
+
+/** 화면에 칸을 놓을 순서: 차례 순서의 번호(players 안의 위치) 목록. seats가 없으면 차례 순서 그대로 */
+export function seatOrder(game) {
+  const idx = game.players.map((_, i) => i);
+  if (!game.seats) return idx;
+  const order = game.seats.map((id) => game.players.findIndex((p) => p.id === id));
+  return order.length === idx.length && order.every((i) => i >= 0) ? order : idx;
+}
+
 /** 마지막 동작을 취소합니다. 경기가 끝난 뒤에도 마지막 동작(종료를 만든 동작)을 취소할 수 있습니다. */
 export function undo(game) {
   if (game.actions.length === 0) return game;

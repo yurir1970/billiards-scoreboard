@@ -1,5 +1,5 @@
 // 화면 그리기 (HTML 글자를 만들어 돌려줌). 동작 처리는 main.js에 있습니다.
-import { computeState, allowedActions, ACTIONS, average } from '../engine.js';
+import { computeState, allowedActions, ACTIONS, average, canRotateFirst, seatOrder } from '../engine.js';
 import { playerStats, statsPeriods } from '../stats.js';
 import { koreanVoices } from './speaker.js';
 import { shotLeftMs, shotLeftSeconds } from '../shotclock.js';
@@ -10,6 +10,7 @@ export const ICON = {
   back: svg('<path d="M15 18l-6-6 6-6"/>'),
   menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
   turn: svg('<path d="M5 12h13M13 6l6 6-6 6"/>'),
+  swap: svg('<path d="M7 4L3 8l4 4"/><path d="M3 8h14"/><path d="M17 20l4-4-4-4"/><path d="M21 16H7"/>'),
   undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>'),
   play: svg('<path d="M7 5l11 7-11 7z"/>'),
   target: svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>'),
@@ -78,7 +79,7 @@ export function homeView(st) {
   }
   return `
     <section class="page">
-      <div class="hero"><div><h1>내 당구 <span>점수판</span></h1><p>3구·4구 · 2~4명 경기 · 1인 연습</p></div>${st.mascot?.on ? '<div class="mascot-stage" id="mascot-stage" aria-hidden="true"></div>' : ''}</div>
+      <div class="hero"><div><h1>My 당구 <span>Setting</span></h1><p>3구·4구 · 2~4명 경기 · 1인 연습</p></div>${st.mascot?.on ? '<div class="mascot-stage" id="mascot-stage" aria-hidden="true"></div>' : ''}</div>
       ${resume}
       <div class="big-actions">
         <button class="big-btn accent" data-do="go" data-to="setup"><i>${ICON.play}</i>경기 시작<span>2~4명</span></button>
@@ -298,6 +299,10 @@ export function boardView(st) {
   const inning = s.mode === 'practice' ? s.players[0].innings : s.inning;
   const secs = gameSeconds(st.current);
   const can = (a) => (allowed.includes(a) ? '' : 'disabled');
+  // 칸은 처음 앉은 자리 그대로(선공을 바꿔도 칸은 안 움직이고 테두리·캐릭터만 옮겨 감)
+  const seats = seatOrder(game);
+  const card = (pos) => playerCard(st, s, s.players[seats[pos]], seats[pos], pos);
+  const swapOk = canRotateFirst(game);
 
   return `
     <header class="topbar">
@@ -312,14 +317,16 @@ export function boardView(st) {
     ${s.mode === 'practice'
       ? `<section class="practice players" style="--n:1; --big:min(30vmin, 24vw)">${playerCard(st, s, s.players[0], 0)}${practicePanel(st, game, s)}</section>`
       : n === 2 && game.options.shotClock
-        ? `<section class="players with-shot" style="--n:2; --big:${big}">${playerCard(st, s, s.players[0], 0)}<div class="shot-box">${shotDial('big')}<span class="shot-cap"></span></div>${playerCard(st, s, s.players[1], 1)}</section>`
-        : `<section class="players" style="--n:${n}; --big:${big}">${s.players.map((pl, i) => playerCard(st, s, pl, i)).join('')}</section>`}
+        ? `<section class="players with-shot" style="--n:2; --big:${big}">${card(0)}<div class="shot-box">${shotDial('big')}<span class="shot-cap"></span></div>${card(1)}</section>`
+        : `<section class="players" style="--n:${n}; --big:${big}">${seats.map((_, pos) => card(pos)).join('')}</section>`}
     <footer class="controls ${cur.finishing ? 'finishing' : ''}">
       ${cur.finishing
         ? `<button class="ctrl finish" data-do="act" data-a="finish" ${can(ACTIONS.FINISH)}>마무리 성공</button>`
         : `<button class="ctrl score plus" data-do="act" data-a="score" ${can(ACTIONS.SCORE)} aria-label="득점 1점">+1</button>
            <button class="ctrl score2 plus" data-do="act" data-a="score2" ${can(ACTIONS.SCORE2)} aria-label="득점 2점">+2</button>`}
-      <button class="ctrl minus" data-do="act" data-a="minus" ${can(ACTIONS.MINUS)} aria-label="이번 차례 1점 빼기">−1</button>
+      ${swapOk
+        ? `<button class="ctrl swap" data-do="swap-first" aria-label="선공 바꾸기">${ICON.swap}<span>선공 바꾸기</span></button>`
+        : `<button class="ctrl minus" data-do="act" data-a="minus" ${can(ACTIONS.MINUS)} aria-label="이번 차례 1점 빼기">−1</button>`}
       <button class="ctrl turn" data-do="act" data-a="turn" ${can(ACTIONS.TURN)}>${ICON.turn}<small>${s.mode === 'practice' ? '이닝 끝' : '차례 넘기기'}</small></button>
       <button class="ctrl undo" data-do="undo" ${game.actions.length ? '' : 'disabled'}>${ICON.undo}<small>되돌리기</small></button>
     </footer>
@@ -327,27 +334,32 @@ export function boardView(st) {
     ${st.showMenu && !s.over ? menuSheet(st, s) : ''}`;
 }
 
-function playerCard(st, s, pl, i) {
+/** i: 차례 순서 번호, pos: 화면에 놓인 자리(왼쪽·위부터) */
+function playerCard(st, s, pl, i, pos = i) {
   const isCur = !s.over && i === s.current;
   const isWinner = s.over && s.winnerIds.includes(pl.id);
   const hasTarget = pl.target !== null && pl.target !== undefined;
   const last = pl.inningScores[pl.inningScores.length - 1] ?? 0;
   // 연습은 오른쪽 패널에 연습 누적을 따로 보여 주므로 여기선 경기 누적을 생략
   const cum = s.mode === 'practice' ? null : pl.guest ? '게스트' : `누적 에버리지 ${avg3(cumAverage(st, pl.id, s.discipline))}`;
-  const sub = [hasTarget ? `남은 ${pl.remaining}` : null, cum].filter(Boolean).join(' · ');
+  // 세로 3~4명 화면에서는 두 줄로 나눠 보여 주려고 조각마다 span으로 감쌈
+  const sub = [hasTarget ? `남은 ${pl.remaining}` : null, cum].filter(Boolean).map((t) => `<span>${t}</span>`).join('<i class="sep"> · </i>');
   // 칸 누르기: 지금 차례 칸은 득점 +1(마무리 3쿠션 중에는 실수 방지로 아래 버튼만),
   // 다음 차례 선수 칸은 '차례 넘기기'(공격이 끝나면 상대 칸을 눌러 넘김)
   const n = s.players.length;
   const isNext = !s.over && s.mode === 'match' && i === (s.current + 1) % n;
   const tap = isCur && !pl.finishing ? ['score', '눌러서 득점 +1'] : isNext ? ['turn', '눌러서 이 선수에게 차례 넘기기'] : null;
   // 2명 경기의 오른쪽 선수는 이름·목표를 칸 오른쪽에 붙임
-  const right = s.mode === 'match' && n === 2 && i === 1;
+  const right = s.mode === 'match' && n === 2 && pos === 1;
+  // 첫 동작 전에는 '지금 차례' 대신 '선공', 3~4명은 이름 앞에 차례 번호
+  const before1st = s.mode === 'match' && canRotateFirst(st.current.game);
+  const orderNo = s.mode === 'match' && n >= 3 ? `<span class="order-no ${i === 0 ? 'first' : ''}">${i + 1}</span>` : '';
   return `
     <article class="player ${isCur ? 'current' : ''} ${isWinner ? 'winner' : ''} ${tap ? 'tappable' : ''} ${isNext ? 'next' : ''} ${right ? 'right' : ''}" ${tap ? `data-do="act" data-a="${tap[0]}" aria-label="${tap[1]}"` : ''}>
       <div class="player-head">
-        <span class="player-name">${esc(pl.name)}</span>
+        <span class="player-name">${orderNo}${esc(pl.name)}</span>
         ${hasTarget ? `<span class="player-target">목표 ${pl.target}</span>` : ''}
-        ${isCur ? '<span class="turn-tag now">지금 차례</span>' : ''}
+        ${isCur ? (before1st ? '<span class="turn-tag now first">선공</span>' : '<span class="turn-tag now">지금 차례</span>') : ''}
         ${isWinner ? '<span class="turn-tag">승리</span>' : ''}
       </div>
       <div class="player-main">

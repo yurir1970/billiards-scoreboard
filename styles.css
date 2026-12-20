@@ -138,9 +138,10 @@ input, select, textarea { font: inherit; color: inherit; user-select: text; -web
 .player.tappable:active { transform: scale(.985); }
 .turn-tag { margin-left: auto; color: #fff; background: var(--grad); box-shadow: var(--glow); border-radius: 999px; padding: 3px 11px; font-size: 12px; font-weight: 800; white-space: nowrap; }
 
-.player-main { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; line-height: 1; }
+/* 큰 점수 칸은 '높이'도 재서(cqb) 세로로 긴 화면(태블릿·폴드 세로)에서 숫자가 아래 기록 줄을 침범하지 않게 */
+.player-main { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; line-height: 1; container-type: size; }
 .remaining-label { color: var(--muted); font-size: clamp(13px, 6.6cqi, 32px); font-weight: 600; margin-bottom: .2em; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.remaining { font-weight: 800; font-variant-numeric: tabular-nums; font-size: min(var(--big), 44cqi); letter-spacing: -0.03em; }
+.remaining { font-weight: 800; font-variant-numeric: tabular-nums; font-size: min(var(--big), 44cqi, calc(100cqb - 1.3 * clamp(13px, 6.6cqi, 32px))); letter-spacing: -0.03em; }
 .player.current .remaining { color: #fff; }
 .player:not(.current) .remaining { color: #5f636d; }
 .finishing-tag { margin-top: .4em; color: var(--accent-text); font-weight: 800; font-size: clamp(14px, 2.6vmin, 22px); }
@@ -310,8 +311,11 @@ select option { background: var(--panel); color: var(--ink); }
 @media (orientation: landscape) and (max-height: 500px) {
   .players[style*="--n:3"] .player, .players[style*="--n:4"] .player { padding: 8px 10px; border-radius: 18px; }
   .players[style*="--n:3"] .turn-tag.now, .players[style*="--n:4"] .turn-tag.now { display: none; }
-  .players[style*="--n:3"] .remaining-label, .players[style*="--n:4"] .remaining-label { font-size: 16px; }
-  .players[style*="--n:3"] .remaining, .players[style*="--n:4"] .remaining { font-size: min(22vmin, 11vw); }
+  /* 칸이 좁아 '남은 · 누적'이 잘리므로 두 줄로 */
+  .players[style*="--n:3"] .remaining-label, .players[style*="--n:4"] .remaining-label { font-size: 14px; line-height: 1.25; white-space: normal; text-align: center; }
+  .players[style*="--n:3"] .remaining-label span, .players[style*="--n:4"] .remaining-label span { display: block; white-space: nowrap; }
+  .players[style*="--n:3"] .remaining-label .sep, .players[style*="--n:4"] .remaining-label .sep { display: none; }
+  .players[style*="--n:3"] .remaining, .players[style*="--n:4"] .remaining { font-size: min(22vmin, 11vw, calc(100cqb - 40px)); }
   .players[style*="--n:3"] .turn-run, .players[style*="--n:4"] .turn-run { min-width: 48px; padding: 3px 6px; border-radius: 10px; }
   .players[style*="--n:3"] .turn-run b, .players[style*="--n:4"] .turn-run b { font-size: 18px; }
   .players[style*="--n:3"] .turn-run span, .players[style*="--n:4"] .turn-run span { font-size: 9px; }
@@ -327,22 +331,27 @@ select option { background: var(--panel); color: var(--ink); }
 
 /* ── 세로 화면 + 3~4명: 왼쪽(이름·숫자 칸)·오른쪽(큰 득점) 2단 ───────── */
 @media (orientation: portrait) {
+  /* 왼쪽: 이름 / (빈칸: 캐릭터 자리) / 기록 줄, 오른쪽: 남은·누적(두 줄) + 큰 점수.
+     칸 높이를 재서(size 컨테이너) 큰 점수가 칸 아래로 넘치지 않게 */
   .players[style*="--n:3"] .player, .players[style*="--n:4"] .player {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto 1fr;
-    grid-template-areas: "head main" "stats main";
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas: "head main" "gap main" "stats main";
     column-gap: 12px; padding: 8px 12px; border-radius: 18px;
+    container-type: size;
   }
   .players[style*="--n:3"] .player-head, .players[style*="--n:4"] .player-head { grid-area: head; }
   /* 칸이 좁아 '지금 차례' 표시가 이름을 밀어냄 → 숨김(주황 테두리와 캐릭터로 표시) */
   .players[style*="--n:3"] .turn-tag.now, .players[style*="--n:4"] .turn-tag.now { display: none; }
-  .players[style*="--n:3"] .player-main, .players[style*="--n:4"] .player-main { grid-area: main; align-items: flex-end; min-width: 30%; }
-  .players[style*="--n:3"] .remaining, .players[style*="--n:4"] .remaining { font-size: min(12vh, 24vw); }
-  .players[style*="--n:3"] .remaining-label, .players[style*="--n:4"] .remaining-label { font-size: 16px; }
+  .players[style*="--n:3"] .player-main, .players[style*="--n:4"] .player-main { grid-area: main; align-items: flex-end; justify-content: space-between; min-width: 30%; container-type: normal; }
+  .players[style*="--n:3"] .remaining, .players[style*="--n:4"] .remaining { font-size: min(12vh, 24vw, calc(100cqb - 60px)); }
+  .players[style*="--n:3"] .remaining-label, .players[style*="--n:4"] .remaining-label { font-size: 12px; line-height: 1.3; text-align: right; white-space: normal; }
+  .players[style*="--n:3"] .remaining-label span, .players[style*="--n:4"] .remaining-label span { display: block; white-space: nowrap; }
+  .players[style*="--n:3"] .remaining-label .sep, .players[style*="--n:4"] .remaining-label .sep { display: none; }
   .players[style*="--n:3"] .turn-run, .players[style*="--n:4"] .turn-run { position: static; margin-top: 4px; flex-direction: row; gap: 6px; padding: 3px 8px; min-width: 0; }
   .players[style*="--n:3"] .turn-run b, .players[style*="--n:4"] .turn-run b { font-size: 16px; }
   .players[style*="--n:3"] .finishing-tag, .players[style*="--n:4"] .finishing-tag { font-size: 13px; margin-top: .15em; min-height: 0; }
-  .players[style*="--n:3"] .player-stats, .players[style*="--n:4"] .player-stats { grid-area: stats; align-self: end; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .players[style*="--n:3"] .player-stats, .players[style*="--n:4"] .player-stats { grid-area: stats; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
   .players[style*="--n:3"] .stat.avg, .players[style*="--n:4"] .stat.avg { grid-column: auto; order: 0; }
   .players[style*="--n:3"] .stat, .players[style*="--n:4"] .stat { padding: 3px 0; border-radius: 8px; }
   .players[style*="--n:3"] .stat b, .players[style*="--n:4"] .stat b { font-size: 12px; }
@@ -419,3 +428,27 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .mascot-confetti { position: fixed; z-index: 12; width: 8px; height: 12px; border-radius: 2px; pointer-events: none; }
 .mascot-pressed { transform: scale(.95) !important; box-shadow: var(--in), 0 0 0 3px rgba(255, 122, 77, .55) !important; transition: transform .1s; }
 @media (prefers-reduced-motion: reduce) { .mascot-confetti { display: none; } }
+
+/* ── 선공 바꾸기 (첫 동작 전에는 −1 자리에 나옴) ───────── */
+.ctrl.swap {
+  font-size: clamp(14px, 2.6vmin, 19px); font-weight: 800; line-height: 1.15;
+  color: var(--accent-text);
+  box-shadow: var(--out-s), inset 0 0 0 2px rgba(255, 122, 77, .45);
+  flex-direction: column; gap: 2px;
+}
+@media (orientation: portrait) { .controls .ctrl.swap { grid-column: span 2; } }
+.ctrl.swap .ic { width: 1.5em; height: 1.5em; }
+/* 3~4명: 이름 앞 차례 번호(선공은 주황 원) */
+.order-no { display: inline-grid; place-items: center; width: 1.45em; height: 1.45em; border-radius: 50%; margin-right: 5px; font-size: .85em; font-weight: 800; color: var(--accent-text); box-shadow: inset 0 0 0 1.5px rgba(255,122,77,.6); vertical-align: 1px; }
+.order-no.first { background: var(--grad); color: #fff; box-shadow: none; }
+.turn-tag.first { background: var(--grad); color: #fff; }
+/* 선공이 바뀌면 새 선공 칸이 잠깐 반짝 */
+@keyframes swapflash { 0% { box-shadow: 0 0 0 0 rgba(255,122,77,.9), var(--out); } 100% { box-shadow: 0 0 0 18px rgba(255,122,77,0), var(--out); } }
+.player.flash { animation: swapflash .7s ease-out; }
+
+/* ── 승리 불꽃놀이 그림판 ── */
+.fw-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 12; pointer-events: none; }
+.fw-dim { position: fixed; inset: 0; z-index: 10; pointer-events: none; background: radial-gradient(ellipse at 50% 40%, rgba(5,6,10,.15), rgba(5,6,10,.55)); opacity: 0; transition: opacity .6s; }
+.fw-dim.on { opacity: 1; }
+/* 3~4명은 칸이 좁아 '지금 차례·선공' 글자가 이름을 가림 → 숨김(주황 테두리·차례 번호 원·캐릭터로 표시) */
+.players[style*="--n:3"] .turn-tag.now, .players[style*="--n:4"] .turn-tag.now { display: none; }

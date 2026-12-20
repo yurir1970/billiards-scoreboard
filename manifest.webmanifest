@@ -1,6 +1,6 @@
 {
-  "name": "내 당구 점수판",
-  "short_name": "당구 점수판",
+  "name": "My 당구",
+  "short_name": "My 당구",
   "description": "3구·4구 2~4명 경기와 1인 연습 점수판",
   "lang": "ko",
   "start_url": "./",

@@ -230,3 +230,29 @@ test('원본 경기 객체는 바뀌지 않음', () => {
   apply(g, ACTIONS.SCORE);
   assert.equal(g.actions.length, 0);
 });
+
+test('선공 바꾸기: 첫 동작 전에만, 차례 순서를 한 칸씩 돌리고 칸 자리는 그대로', async () => {
+  const { rotateFirst, canRotateFirst, seatOrder } = await import('../src/engine.js');
+  const g0 = createGame({ mode: 'match', discipline: '3c', players: [
+    { id: 'a', name: '가', target: 10 }, { id: 'b', name: '나', target: 10 }, { id: 'c', name: '다', target: 10 }] });
+  assert.equal(canRotateFirst(g0), true);
+  const g1 = rotateFirst(g0);
+  assert.deepEqual(g1.players.map((p) => p.id), ['b', 'c', 'a']);
+  assert.deepEqual(g1.seats, ['a', 'b', 'c']);
+  assert.equal(computeState(g1).current, 0); // 새 선공(나)부터
+  assert.deepEqual(seatOrder(g1), [2, 0, 1]); // 화면 칸: 가(3번째 차례), 나, 다
+  const g3 = rotateFirst(rotateFirst(g1));
+  assert.deepEqual(g3.players.map((p) => p.id), ['a', 'b', 'c']); // 한 바퀴 돌면 처음대로
+  assert.deepEqual(seatOrder(g0), [0, 1, 2]);
+  const g2 = apply(g1, ACTIONS.TURN);
+  assert.equal(canRotateFirst(g2), false);
+  assert.throws(() => rotateFirst(g2));
+  assert.equal(canRotateFirst(undo(g2)), true); // 되돌리면 다시 바꿀 수 있음
+  const pr = createGame({ mode: 'practice', discipline: '3c', players: [{ id: 'a', name: '가' }] });
+  assert.equal(canRotateFirst(pr), false);
+  // 기록은 차례 순서(새 선공부터)로 남음
+  let g = g1; for (let i = 0; i < 10; i++) g = apply(g, ACTIONS.SCORE);
+  const rec = toRecord(g, { id: 'r', date: '2026-12-21' });
+  assert.equal(rec.players[0].playerId, 'b');
+  assert.equal(rec.players[0].result, 'win');
+});

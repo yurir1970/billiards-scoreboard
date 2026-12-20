@@ -1,5 +1,6 @@
 // 앱 동작: 화면 전환, 버튼 처리, 저장. 화면 모양은 views.js에 있습니다.
-import { createGame, apply, undo, computeState, toRecord, ACTIONS } from '../engine.js';
+import { createGame, apply, undo, computeState, toRecord, ACTIONS, rotateFirst, canRotateFirst, seatOrder } from '../engine.js';
+import { fireworks } from './fireworks.js';
 import { createReset, undoReset, reassignPlayer } from '../stats.js';
 import { makePlayer, findByName, cleanTargets, playerHasRecords, recordsToCsv, makeBackup, parseBackup, newId, normName } from '../data.js';
 import { db, requestPersistence } from './db.js';
@@ -62,12 +63,16 @@ function syncMascot() {
   if (st.view === 'board' && st.current) {
     const s = computeState(st.current.game);
     const solo = s.players.length < 2;
-    return mascot.sync('board', { app, cur: s.current, n: s.players.length, name: solo ? null : s.players[s.current].name, front: s.over });
+    // 캐릭터는 화면의 칸 자리 기준으로 찾아가므로, 차례 번호를 칸 자리로 바꿔 넘김
+    const pos = Math.max(0, seatOrder(st.current.game).indexOf(s.current));
+    return mascot.sync('board', { app, cur: pos, n: s.players.length, name: solo ? null : s.players[s.current].name, front: s.over });
   }
   mascot.sync('other');
 }
 /** 점수판 동작에 맞춰 캐릭터가 반응 (차례가 바뀌면 syncMascot이 옆 칸으로 옮김) */
 function mascotReact(action, s0, s) {
+  // 승리·연습 목표 달성: 불꽃놀이(캐릭터를 꺼 둬도 나옴)
+  if (s.over && !s0.over && s.status !== 'abandoned' && (s.mode === 'practice' ? s.practiceSuccess : !s.draw)) fireworks();
   if (!mascot) return;
   if (s.over && !s0.over) {
     if (s.status === 'abandoned') return;
@@ -235,6 +240,21 @@ function act(action, prefix = []) {
   saveCurrent();
   render();
   mascotReact(action, s0, s);
+}
+
+/** 선공 바꾸기: 첫 동작 전에만, 차례 순서를 한 칸 돌림(칸 자리는 그대로) */
+function swapFirst() {
+  if (!st.current || !canRotateFirst(st.current.game)) return;
+  st.current = { ...st.current, game: rotateFirst(st.current.game) };
+  if (st.current.shot) st.current = { ...st.current, shot: freshShot(Date.now()) }; // 새 선공 시간 처음부터
+  const s = computeState(st.current.game);
+  if (navigator.vibrate) navigator.vibrate(25);
+  speaker.speak(announce(s, 'first', st.voice));
+  saveCurrent();
+  render();
+  const pos = seatOrder(st.current.game).indexOf(s.current);
+  app.querySelectorAll('.players .player')[pos]?.classList.add('flash');
+  toast(`선공: ${s.players[0].name}`);
 }
 
 function doUndo() {
@@ -429,6 +449,7 @@ app.addEventListener('click', async (e) => {
     // 점수판
     case 'act': return act(d.a);
     case 'undo': return doUndo();
+    case 'swap-first': return swapFirst();
     case 'shot-pause': {
       const cfg = st.current?.game.options.shotClock;
       if (!cfg || st.current.shot?.expired) return;
@@ -574,6 +595,7 @@ document.addEventListener('keydown', (e) => {
   if (st.view !== 'board' || !st.current || st.showMenu) return;
   if (e.target.closest?.('input, select, textarea')) return;
   if (e.key === 'Backspace') { e.preventDefault(); return doUndo(); }
+  if (e.key === 's' || e.key === 'S') { e.preventDefault(); return swapFirst(); }
   const map = { ' ': ACTIONS.SCORE, 1: ACTIONS.SCORE, 2: ACTIONS.SCORE2, '-': ACTIONS.MINUS, Enter: ACTIONS.TURN };
   const action = map[e.key];
   if (!action) return;

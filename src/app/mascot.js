@@ -194,7 +194,8 @@ export function createMascot() {
     giggle: { dur: 1.3, say: '간지러워요!', f(p, t) { face(0); const e = env(p, 0.1, 0.8); R.body.rotation.z = 0.16 * Math.sin(t * 26) * e; R.eyes.scale.y = 1 - 0.75 * e; R.armA.rotation.z = -0.3 - 0.9 * e; R.armB.rotation.z = 0.3 + 0.9 * e; R.hop.position.y = 0.08 * Math.abs(Math.sin(t * 13)) * e; } },
     point: { dur: 1.3, f(p, t) { face(0); const e = env(p, 0.15, 0.8); R.armB.rotation.z = 0.3 + 2.3 * e + 0.25 * Math.sin(t * 12) * e; } },
   };
-  ACT.win = { ...ACT.celebrate, dur: 3.2 };
+  // 승리는 main.js가 화면 전체 불꽃놀이를 띄우므로 색종이 없이 춤만
+  ACT.win = { ...ACT.celebrate, dur: 3.2, f(p, t, o) { o.fx = true; ACT.celebrate.f(p, t, o); } };
 
   function play(name, opts = {}) {
     return new Promise((res) => {
@@ -233,7 +234,12 @@ export function createMascot() {
     const r = el.getBoundingClientRect();
     const portrait = H > W;
     const px = C.S * HEIGHT;
-    // 세로: 2명 이하는 칸 왼쪽(테두리에서 24px), 3~4명은 칸이 낮아 아래쪽 기록 줄과 큰 점수 사이에
+    // 세로 2명 이하: 칸 왼쪽(테두리에서 24px)
+    // 세로 3~4명: 이름 아래 빈칸(테두리에서 조금 띄움), 발은 기록 줄 바로 위
+    if (portrait && b.n >= 3) {
+      const g = gapRect(el);
+      if (g) return { x: g.left + 14 + px * 0.4, y: g.bottom - 2 };
+    }
     if (portrait) return b.n >= 3 ? { x: r.left + r.width * 0.46, y: r.bottom - 6 } : { x: r.left + px * 0.5 + 24, y: r.top + r.height * 0.62 };
     const half = px * 0.32 + 10;
     const inner2 = b.n === 2 && cards.length === 2;
@@ -242,13 +248,27 @@ export function createMascot() {
       : [r.right - half, r.left + half, r.left + r.width / 2, r.left + r.width * 0.3, r.left + r.width * 0.7];
     const busy = [...b.app.querySelectorAll('.topbar > :not(.spacer)')].map((x) => x.getBoundingClientRect()).filter((q) => q.width > 0);
     const hits = (x) => busy.some((q) => x + px * 0.38 > q.left && x - px * 0.38 < q.right && r.top - px < q.bottom);
-    const x = cands.find((c) => !hits(c)) ?? cands[0];
-    return { x, y: r.top + 3 };
+    const x = cands.find((c) => !hits(c));
+    if (x !== undefined || inner2) return { x: x ?? cands[0], y: r.top + 3 }; // 2명은 늘 두 칸 안쪽 위 모서리
+    // 칸이 좁아(가로 4명 등) 칸 위쪽이 모두 위 줄 글자와 겹치면: 칸 안 이름 줄 오른쪽 끝에 섬
+    const h = el.querySelector('.player-head')?.getBoundingClientRect();
+    return h ? { x: r.right - 12 - px * 0.4, y: h.bottom + 2 } : { x: cands[0], y: r.top + 3 };
+  }
+  // 세로 3~4명 칸의 '이름 아래 빈칸'(이름 줄 아래 ~ 기록 줄 위)
+  function gapRect(el) {
+    const h = el?.querySelector('.player-head')?.getBoundingClientRect();
+    const s = el?.querySelector('.player-stats')?.getBoundingClientRect();
+    if (!h || !s || s.top - h.bottom < 10) return null;
+    return { left: h.left, right: s.right, top: h.bottom, bottom: s.top, height: s.top - h.bottom };
   }
   function boardPx() {
     const b = C.board; const first = b?.app.querySelector('.players .player');
     const room = first ? first.getBoundingClientRect().top - 4 : 60;
-    if (H > W) return b?.n >= 3 && first ? clamp(first.getBoundingClientRect().height * 0.5, 40, 70) : clamp(W * 0.17, 54, 86);
+    if (H > W && b?.n >= 3) {
+      const g = gapRect(first); // 빈칸 높이에 맞춰 캐릭터 크기를 자동으로 줄임
+      return g ? clamp(g.height * 0.95, 26, 66) : clamp(first ? first.getBoundingClientRect().height * 0.5 : 50, 30, 70);
+    }
+    if (H > W) return clamp(W * 0.17, 54, 86);
     return clamp(Math.min(H * 0.14, room), 40, 84);
   }
 

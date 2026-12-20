@@ -30,6 +30,8 @@ export function announce(state, action, settings = DEFAULT_VOICE) {
   const v = { ...DEFAULT_VOICE, ...settings };
   if (!v.enabled) return [];
   if (action === 'undo') return v.undo ? [{ file: 'undo' }] : [];
+  // 선공 바꾸기: 새 선공 선수 안내
+  if (action === 'first') return v.turn && state.players[0] ? [nameOrNumber(v, `${state.players[0].name} 선수 선공입니다`, 'turn_1')] : [];
 
   const out = [];
   const say = (on, item) => { if (on && item) out.push(item); };
