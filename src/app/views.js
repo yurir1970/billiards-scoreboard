@@ -143,6 +143,8 @@ export function setupView(st) {
   return `
     <section class="page">
       ${head('경기 설정')}
+      ${problems.length ? `<div class="warn">${problems.map(esc).join('<br>')}</div>` : ''}
+      <button class="btn primary wide start-top" data-do="start-match" ${problems.length ? 'disabled' : ''}>경기 시작</button>
       <div class="card">
         <div class="field"><span>종목</span>${seg('discipline', su.discipline, [['3c', '3구 (3쿠션)'], ['4b', '4구']])}</div>
         <div class="field"><span>인원</span>${seg('count', su.slots.length, [[2, '2명'], [3, '3명'], [4, '4명']])}</div>
@@ -161,8 +163,6 @@ export function setupView(st) {
         ${su.discipline === '4b' ? `<div class="field"><span>4구 마무리</span>${seg('finish3c', su.finish3c, [[true, '마무리 3쿠션 사용'], [false, '사용 안 함']])}</div>` : ''}
       </div>
       ${shotCard(su.shot)}
-      ${problems.length ? `<div class="warn">${problems.map(esc).join('<br>')}</div>` : ''}
-      <button class="btn primary wide" data-do="start-match" ${problems.length ? 'disabled' : ''}>경기 시작</button>
     </section>`;
 }
 
@@ -238,6 +238,7 @@ export function practiceSetupView(st) {
   return `
     <section class="page">
       ${head('1인 연습 설정')}
+      <button class="btn primary wide start-top" data-do="start-practice" ${ok ? '' : 'disabled'}>연습 시작</button>
       <div class="card">
         <div class="field"><span>선수 (필수)</span>
           <select data-ch="pr-player">
@@ -278,7 +279,6 @@ export function practiceSetupView(st) {
           : '목표 없이 자유롭게 연습하고, 메뉴의 \'연습 끝내기\'로 마칩니다.'}</div>
       </div>
       ${shotCard(ps.shot)}
-      <button class="btn primary wide" data-do="start-practice" ${ok ? '' : 'disabled'}>연습 시작</button>
     </section>`;
 }
 

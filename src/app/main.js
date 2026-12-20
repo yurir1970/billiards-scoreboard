@@ -179,6 +179,8 @@ async function startMatch() {
   if (!V.shotSecondsOk(su.shot)) return toast('이닝 제한시간은 5~600초로 입력해 주세요.');
   const options = { inningLimit: su.inningLimit, inningLimitResult: su.inningLimitResult, foulEndsTurn: su.foulEndsTurn, shotClock: shotOption(su.shot) };
   if (su.discipline === '4b') options.finish3c = su.finish3c;
+  // 다음에 앱을 다시 열어도 같은 설정으로 바로 시작할 수 있게 저장(게스트는 한 번만이라 빈칸으로)
+  db.setMeta('matchSetup', { ...su, slots: su.slots.map((s) => (s.kind === 'player' ? { ...emptySlot(), playerId: s.playerId, target: s.target } : emptySlot())) }).catch(() => {});
   await beginGame(createGame({ mode: 'match', discipline: su.discipline, players, options }));
 }
 
@@ -653,7 +655,7 @@ if ('speechSynthesis' in window) {
 // ── 시작 ─────────────────────────────
 async function init() {
   try {
-    const [players, records, resets, current, practiceSetup, voice, display, shotPrefs, mascotPrefs] = await Promise.all([db.getAll('players'), db.getAll('records'), db.getAll('resets'), db.getMeta('current'), db.getMeta('practiceSetup'), db.getMeta('voice'), db.getMeta('display'), db.getMeta('shotPrefs'), db.getMeta('mascot')]);
+    const [players, records, resets, current, practiceSetup, voice, display, shotPrefs, mascotPrefs, matchSetup] = await Promise.all([db.getAll('players'), db.getAll('records'), db.getAll('resets'), db.getMeta('current'), db.getMeta('practiceSetup'), db.getMeta('voice'), db.getMeta('display'), db.getMeta('shotPrefs'), db.getMeta('mascot'), db.getMeta('matchSetup')]);
     Object.assign(st, { players, records, resets, current });
     st.voice = { ...DEFAULT_VOICE, ...(voice ?? {}) };
     st.display = { ...st.display, ...(display ?? {}) };
@@ -663,6 +665,11 @@ async function init() {
     if (practiceSetup) {
       const alive = players.some((p) => p.id === practiceSetup.playerId && !p.hidden);
       st.practiceSetup = { ...practiceSetup, playerId: alive ? practiceSetup.playerId : null };
+    }
+    if (matchSetup?.slots?.length) {
+      // 지난 경기 설정 불러오기. 숨기거나 지운 선수는 빈칸으로
+      const alive = (id) => players.some((p) => p.id === id && !p.hidden);
+      st.setup = { ...freshSetup(), ...matchSetup, slots: matchSetup.slots.map((s) => (alive(s.playerId) ? { ...emptySlot(), playerId: s.playerId, target: s.target } : emptySlot())) };
     }
   } catch {
     app.innerHTML = '<div class="empty">이 브라우저에서는 기록을 저장할 수 없습니다. 사생활 보호(시크릿) 모드라면 일반 창으로 열어 주세요.</div>';
