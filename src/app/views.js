@@ -3,6 +3,7 @@ import { computeState, allowedActions, ACTIONS, average, canRotateFirst, seatOrd
 import { playerStats, statsPeriods } from '../stats.js';
 import { koreanVoices } from './speaker.js';
 import { shotLeftMs, shotLeftSeconds } from '../shotclock.js';
+import { MODES, PRESETS, normalizeTheme, samePreset } from '../theme.js';
 
 // 얇은 선 아이콘 (currentColor로 칠함)
 const svg = (d) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
@@ -73,7 +74,7 @@ export function homeView(st) {
         <div class="muted">${DISC_NAME[s.discipline]} · ${names} · ${s.mode === 'practice' ? s.players[0].innings : s.inning}이닝</div>
         <div class="btn-row">
           <button class="btn primary" data-do="resume">이어서 하기</button>
-          <button class="btn danger" data-do="discard-current">버리기</button>
+          <button class="btn danger" data-do="discard-current">초기화</button>
         </div>
       </div>`;
   }
@@ -183,9 +184,8 @@ function shotCard(shot) {
             <label class="inline small">직접 <input type="number" inputmode="numeric" min="5" max="600" data-ch="shot-secs" value="${shot.seconds}" aria-label="이닝 제한시간(초)"> 초</label>
           </div>
         </div>
-        <div class="field"><span>시간 다시 시작</span>${seg('shot-reset', shot.reset, [['turn', '차례마다'], ['score', '득점할 때마다']])}</div>
         <div class="field"><span>시간이 끝나면</span>${seg('shot-expire', shot.onExpire, [['alert', '알림만'], ['auto', '자동 차례 넘김']])}</div>
-        <div class="muted small">20초·10초 남으면 음성으로 알리고, 0초에 "시간 초과"를 알립니다. 점수판의 원형 다이얼을 누르면 일시정지·다시 시작합니다.</div>`
+        <div class="muted small">득점하거나 차례가 넘어가면 시간을 처음부터 다시 잽니다. 20초·10초 남으면 음성으로 알리고, 0초에 "시간 초과"를 알립니다. 점수판의 원형 다이얼을 누르면 일시정지·다시 시작합니다.</div>`
         : '<div class="muted small">켜면 한 차례에 칠 수 있는 시간을 초 단위로 정하고, 점수판에 원형 다이얼로 남은 시간을 보여 줍니다.</div>'}
       </div>`;
 }
@@ -219,7 +219,7 @@ export function setupProblems(st) {
   st.setup.slots.forEach((s, i) => {
     if (s.kind === 'guest') {
       if (!(s.guestName ?? '').trim()) out.push(`${i + 1}번: 게스트 이름을 입력해 주세요.`);
-    } else if (!s.playerId) out.push(`${i + 1}번: 선수를 지정해 주세요.`);
+    } else if (!s.playerId || !st.players.some((p) => p.id === s.playerId)) out.push(`${i + 1}번: 선수를 지정해 주세요.`); // 지운 선수가 남아 있어도 막음
     if (!(Number.isInteger(s.target) && s.target > 0)) out.push(`${i + 1}번: 목표 점수를 입력해 주세요.`);
   });
   return out;
@@ -294,7 +294,7 @@ export function boardView(st) {
   const allowed = allowedActions(s);
   const cur = s.players[s.current];
   const n = s.players.length;
-  const big = `min(${n > 2 ? 16 : 24}vmin, ${Math.round((26 / Math.max(n, 2)) * 2)}vw)`;
+  const big = `min(${n > 2 ? 21 : 32}vmin, ${Math.round((30 / Math.max(n, 2)) * 2)}vw)`; // 점수 숫자 크기(2026-12-21 키움). 칸 높이·너비를 넘지 않게 styles.css .remaining에서 다시 줄임
   const lim = s.mode === 'practice' ? game.practice.targetInnings : game.options.inningLimit;
   const inning = s.mode === 'practice' ? s.players[0].innings : s.inning;
   const secs = gameSeconds(st.current);
@@ -315,7 +315,7 @@ export function boardView(st) {
       <button class="icon-btn" data-do="menu" aria-label="메뉴">${ICON.menu}</button>
     </header>
     ${s.mode === 'practice'
-      ? `<section class="practice players" style="--n:1; --big:min(30vmin, 24vw)">${playerCard(st, s, s.players[0], 0)}${practicePanel(st, game, s)}</section>`
+      ? `<section class="practice players" style="--n:1; --big:min(38vmin, 28vw)">${playerCard(st, s, s.players[0], 0)}${practicePanel(st, game, s)}</section>`
       : n === 2 && game.options.shotClock
         ? `<section class="players with-shot" style="--n:2; --big:${big}">${card(0)}<div class="shot-box">${shotDial('big')}<span class="shot-cap"></span></div>${card(1)}</section>`
         : `<section class="players" style="--n:${n}; --big:${big}">${seats.map((_, pos) => card(pos)).join('')}</section>`}
@@ -464,7 +464,7 @@ function gameOverSheet(st, s) {
           <button class="primary" data-do="save-game">저장하고 결과 보기</button>
         </div>
         <div class="row"><button data-do="save-again">저장하고 같은 설정으로 다시</button></div>
-        ${s.status === 'abandoned' ? '<div class="row"><button class="danger" data-do="discard-current">저장하지 않고 버리기</button></div>' : ''}
+        ${s.status === 'abandoned' ? '<div class="row"><button class="danger" data-do="discard-current">저장하지 않고 초기화</button></div>' : ''}
       </div>
     </div>`;
 }
@@ -640,16 +640,16 @@ function trendChart(s) {
   const ticks = [];
   for (let v = Math.ceil(minY / step) * step; v <= maxY; v += step) ticks.push(Number(v.toFixed(3)));
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.average).toFixed(1)}`).join(' ');
-  const ink = '#ff7a4d';
+  const ink = 'var(--accent)';
   return `
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="경기별 에버리지 추이, 누적 ${avg3(s.average)}">
-      ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(255,255,255,.12)" stroke-width="1"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="rgba(235,235,245,.6)">${v.toFixed(step < 0.1 ? 2 : 1)}</text>`).join('')}
-      <line x1="${L}" x2="${W - R}" y1="${y(s.average)}" y2="${y(s.average)}" stroke="rgba(255,255,255,.55)" stroke-width="1.5" stroke-dasharray="5 4"/>
-      <text x="${W - R}" y="${y(s.average) - 6}" text-anchor="end" font-size="12" fill="#f5f5f7">누적 ${avg3(s.average)}</text>
-      <path d="${line}" fill="none" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>
-      ${pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.average)}" r="5" fill="${ink}" stroke="#24262c" stroke-width="2"/><circle cx="${x(i)}" cy="${y(p.average)}" r="16" fill="transparent" data-do="tip" data-tip="${esc(`${fmtDate(p.date)} · 에버 ${avg3(p.average)}`)}"/>`).join('')}
-      <text x="${L}" y="${H - 10}" font-size="12" fill="rgba(235,235,245,.6)">${fmtDate(pts[0].date, false)}</text>
-      ${pts.length > 1 ? `<text x="${W - R}" y="${H - 10}" text-anchor="end" font-size="12" fill="rgba(235,235,245,.6)">${fmtDate(pts[pts.length - 1].date, false)}</text>` : ''}
+      ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--chart-grid)" stroke-width="1"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" style="fill:var(--chart-text)">${v.toFixed(step < 0.1 ? 2 : 1)}</text>`).join('')}
+      <line x1="${L}" x2="${W - R}" y1="${y(s.average)}" y2="${y(s.average)}" style="stroke:var(--chart-avg)" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <text x="${W - R}" y="${y(s.average) - 6}" text-anchor="end" font-size="12" style="fill:var(--ink)">누적 ${avg3(s.average)}</text>
+      <path d="${line}" fill="none" style="stroke:${ink}" stroke-width="2" stroke-linejoin="round"/>
+      ${pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.average)}" r="5" style="fill:${ink};stroke:var(--panel)" stroke-width="2"/><circle cx="${x(i)}" cy="${y(p.average)}" r="16" fill="transparent" data-do="tip" data-tip="${esc(`${fmtDate(p.date)} · 에버 ${avg3(p.average)}`)}"/>`).join('')}
+      <text x="${L}" y="${H - 10}" font-size="12" style="fill:var(--chart-text)">${fmtDate(pts[0].date, false)}</text>
+      ${pts.length > 1 ? `<text x="${W - R}" y="${H - 10}" text-anchor="end" font-size="12" style="fill:var(--chart-text)">${fmtDate(pts[pts.length - 1].date, false)}</text>` : ''}
     </svg>`;
 }
 function niceStep(raw) {
@@ -699,6 +699,27 @@ export function playersView(st) {
 }
 
 // ── 음성 설정 ─────────────────────────
+/** 설정 > 화면 색: 바탕(다크·라이트) + 강조색 3가지(미리 만든 색 또는 직접 고르기) */
+function themeCard(st) {
+  const t = normalizeTheme(st.display);
+  return `
+      <div class="card theme-card">
+        <h2>화면 색</h2>
+        <div class="field"><span>바탕</span>${seg('theme-mode', t.mode, MODES)}</div>
+        <div class="field"><span>강조색 <small class="muted">색 3가지가 그라데이션으로 이어집니다</small></span>
+          <div class="theme-presets">
+            ${PRESETS.map((p, i) => `<button class="preset ${samePreset(t.colors, p) ? 'on' : ''}" data-do="theme-preset" data-i="${i}" aria-pressed="${samePreset(t.colors, p)}"><i style="background:linear-gradient(90deg, ${p[1]}, ${p[2]}, ${p[3]})"></i>${p[0]}</button>`).join('')}
+          </div>
+        </div>
+        <div class="field"><span>직접 고르기</span>
+          <div class="color3">
+            ${t.colors.map((c, i) => `<label>색 ${i + 1}<input type="color" value="${c}" data-ch="theme-color" data-i="${i}" aria-label="강조색 ${i + 1}"></label>`).join('')}
+          </div>
+        </div>
+        <div class="theme-preview" aria-hidden="true"><span class="ctrl score">+1</span><span class="bar-sample"></span></div>
+      </div>`;
+}
+
 export function settingsView(st) {
   const v = st.voice;
   const voices = koreanVoices();
@@ -716,6 +737,7 @@ export function settingsView(st) {
   return `
     <section class="page">
       ${head('설정')}
+      ${themeCard(st)}
       <div class="card">
         <div class="field"><span>음성 안내</span>${seg('voice-enabled', v.enabled, [[true, '켜기'], [false, '끄기']])}</div>
         <div class="field"><span>음량 <b id="vol-label">${Math.round(v.volume * 100)}%</b></span>

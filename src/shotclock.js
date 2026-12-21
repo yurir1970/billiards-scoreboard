@@ -35,11 +35,13 @@ export function toggleShotPause(shot, cfg, now) {
   return { ...shot, pausedLeft: shotLeftMs(shot, cfg, now) };
 }
 
-/** 이 동작 뒤에 시간을 처음부터 다시 재야 하는지 */
+/** 이 동작 뒤에 시간을 처음부터 다시 재야 하는지.
+ *  PBA처럼 한 번 칠 때마다 시간을 새로 줌: 득점(+1·+2·4구 마무리), 차례 넘김, 되돌리기.
+ *  −1(잘못 누른 점수 바로잡기)은 시간을 그대로 둠.
+ *  (예전 설정의 reset: 'turn' 값은 무시합니다. 2026-12-21부터 득점하면 언제나 다시 잼) */
 export function resetsShot(action, cfg) {
   if (!cfg) return false;
-  if (action === ACTIONS.TURN || action === 'undo') return true;
-  return cfg.reset === 'score' && (action === ACTIONS.SCORE || action === ACTIONS.SCORE2);
+  return [ACTIONS.TURN, ACTIONS.SCORE, ACTIONS.SCORE2, ACTIONS.FINISH, 'undo'].includes(action);
 }
 
 /**

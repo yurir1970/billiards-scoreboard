@@ -1,10 +1,10 @@
 // 오프라인 저장(서비스 워커): 한 번 열면 앱 파일과 음성 파일을 휴대폰에 보관해 인터넷 없이 실행합니다.
 // 앱을 고친 뒤 올릴 때는 VERSION 숫자를 올리면 휴대폰이 새 파일로 바꿉니다.
-const VERSION = 'v8';
+const VERSION = 'v9';
 const CACHE = `scoreboard-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'src/engine.js', 'src/stats.js', 'src/data.js', 'src/voice.js', 'src/shotclock.js',
+  'src/engine.js', 'src/stats.js', 'src/data.js', 'src/voice.js', 'src/shotclock.js', 'src/theme.js',
   'src/app/main.js', 'src/app/views.js', 'src/app/db.js', 'src/app/speaker.js', 'src/app/mascot.js', 'src/app/fireworks.js',
   'vendor/three.module.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',

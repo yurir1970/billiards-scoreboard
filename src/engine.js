@@ -97,7 +97,7 @@ export function createGame(input) {
     const c = options.shotClock;
     if (!(Number.isInteger(c.seconds) && c.seconds >= 5 && c.seconds <= 600)) throw new Error('이닝 제한시간은 5~600초로 입력해 주세요.');
     if (!SHOT_RESETS.includes(c.reset ?? 'turn') || !SHOT_EXPIRES.includes(c.onExpire ?? 'alert')) throw new Error('이닝 제한시간 설정이 올바르지 않습니다.');
-    options.shotClock = { seconds: c.seconds, reset: c.reset ?? 'turn', onExpire: c.onExpire ?? 'alert' };
+    options.shotClock = { seconds: c.seconds, reset: c.reset ?? 'score', onExpire: c.onExpire ?? 'alert' };
   } else options.shotClock = null;
 
   return { mode, discipline, players, options, practice, actions: [] };

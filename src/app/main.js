@@ -8,6 +8,7 @@ import { announce, DEFAULT_VOICE } from '../voice.js';
 import * as speaker from './speaker.js';
 import { freshShot, toggleShotPause, resetsShot, tickShot } from '../shotclock.js';
 import * as V from './views.js';
+import { PRESETS, normalizeTheme, themeVars, themeBg } from '../theme.js';
 
 const app = document.getElementById('app');
 
@@ -28,7 +29,7 @@ const st = {
   showHiddenPlayers: false,
   voice: { ...DEFAULT_VOICE },
   display: { lockLandscape: true }, // 경기 중 가로 고정(설치한 앱에서만 동작)
-  shotPrefs: { on: false, seconds: 40, reset: 'turn', onExpire: 'alert' }, // 이닝 제한시간: 지난번 고른 값으로 시작
+  shotPrefs: { on: false, seconds: 40, reset: 'score', onExpire: 'alert' }, // 이닝 제한시간: 지난번 고른 값으로 시작
   mascot: { on: true, talk: true, walk: true }, // 캐릭터 큐볼이: 보이기, 말풍선, 버튼까지 걸어가 눌러 주기
 };
 
@@ -95,6 +96,7 @@ function go(view, { replace = false } = {}) {
   if (view === 'practiceSetup' && !st.practiceSetup) st.practiceSetup = { playerId: null, discipline: '3c', targetInnings: 20, targetScore: null };
   if (view === 'practiceSetup' && !st.practiceSetup.shot) st.practiceSetup.shot = { ...st.shotPrefs };
   st.view = view;
+  if (st.showMenu) pauseShotForMenu(false);
   st.showMenu = false;
   history[replace ? 'replaceState' : 'pushState']({ view }, '');
   render();
@@ -105,9 +107,30 @@ function go(view, { replace = false } = {}) {
 window.addEventListener('popstate', (e) => {
   st.view = e.state?.view ?? 'home';
   st.showMenu = false;
+  // 앞으로 가기로 점수판에 돌아오면 '이어서 하기'처럼 이번 차례 시간을 처음부터(나가 있던 시간에 시간 초과가 나지 않게)
+  if (st.view === 'board' && st.current?.shot) { st.current = { ...st.current, shot: freshShot(Date.now()) }; saveCurrent(); }
   render();
+  if (st.view === 'board') keepScreenOn();
   setOrientation(st.view === 'board');
 });
+
+/** 화면 색 적용: html data-theme(바탕)과 강조색 변수, 휴대폰 위쪽 상태 표시줄 색(theme-color).
+ *  다음 실행 때 첫 화면부터 같은 색이 보이게 localStorage에도 적어 둠(index.html이 먼저 읽음) */
+function applyTheme() {
+  const t = normalizeTheme(st.display);
+  const root = document.documentElement;
+  root.dataset.theme = t.mode;
+  const vars = themeVars(t);
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeBg(t));
+  try { localStorage.setItem('theme', JSON.stringify({ mode: t.mode, vars })); } catch { /* 저장 못 해도 다음 실행 때 잠깐 기본색으로 보일 뿐 */ }
+}
+function setTheme(patch, { save = true } = {}) {
+  st.display = { ...st.display, ...normalizeTheme({ ...normalizeTheme(st.display), ...patch }) };
+  delete st.display.theme; // 예전 시안 값(light/blue)은 mode·colors로 바뀜
+  applyTheme();
+  if (save) db.setMeta('display', st.display).catch(() => {});
+}
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -173,9 +196,13 @@ async function registerFromSlot(i) {
   }
 }
 
+/** 진행 중인 경기가 있으면 새로 시작하기 전에 물어봄(뒤로 가기로 설정 화면에 왔을 때 경기를 잃지 않게) */
+const okToReplaceCurrent = () => !st.current || confirm('진행 중인 경기가 있습니다. 저장하지 않고 초기화한 뒤 새로 시작할까요?');
+
 async function startMatch() {
   const su = st.setup;
   if (V.setupProblems(st).length) return;
+  if (!okToReplaceCurrent()) return;
   const players = su.slots.map((s) => {
     if (s.kind === 'guest') return { id: newId('g'), name: normName(s.guestName), target: s.target, guest: true };
     const p = st.players.find((x) => x.id === s.playerId);
@@ -194,6 +221,7 @@ async function startPractice() {
   const p = st.players.find((x) => x.id === ps.playerId);
   if (!p) return toast('선수를 지정해 주세요.');
   if (!V.shotSecondsOk(ps.shot)) return toast('이닝 제한시간은 5~600초로 입력해 주세요.');
+  if (!okToReplaceCurrent()) return;
   const options = { shotClock: shotOption(ps.shot) };
   db.setMeta('practiceSetup', { ...ps }).catch(() => {}); // 다음 연습 때 같은 설정으로 시작
   await beginGame(createGame({
@@ -203,6 +231,19 @@ async function startPractice() {
     practice: { targetInnings: ps.targetInnings, targetScore: ps.targetScore },
     options,
   }));
+}
+
+/** 메뉴를 여는 동안 이닝 제한시간을 멈추고, 닫으면 이어서 잼(이미 일시정지였으면 그대로) */
+let menuPausedShot = false;
+function pauseShotForMenu(open) {
+  const cfg = st.current?.game.options.shotClock;
+  const shot = st.current?.shot;
+  if (!cfg || !shot || shot.expired) { menuPausedShot = false; return; }
+  const paused = shot.pausedLeft !== null && shot.pausedLeft !== undefined;
+  if (open && !paused) { st.current = { ...st.current, shot: toggleShotPause(shot, cfg, Date.now()) }; menuPausedShot = true; }
+  else if (!open && menuPausedShot && paused) { st.current = { ...st.current, shot: toggleShotPause(shot, cfg, Date.now()) }; menuPausedShot = false; }
+  else if (!open) menuPausedShot = false;
+  saveCurrent();
 }
 
 async function beginGame(game, { replace = false } = {}) {
@@ -236,6 +277,7 @@ function act(action, prefix = []) {
   if (resetsShot(action, st.current.game.options.shotClock)) st.current = { ...st.current, shot: freshShot(Date.now()) };
   if (navigator.vibrate) navigator.vibrate(action === ACTIONS.MINUS ? [30, 40, 30] : 25);
   speaker.speak([...prefix, ...announce(s, action, st.voice)]);
+  if (st.showMenu) pauseShotForMenu(false); // 메뉴에서 고른 동작이면 멈춘 시간을 풀어 줌
   st.showMenu = false;
   saveCurrent();
   render();
@@ -269,19 +311,27 @@ function doUndo() {
   if (mascot && computeState(st.current.game).current === before) mascot.react('rewind');
 }
 
+let savingGame = false;
 async function saveGame({ again = false } = {}) {
+  if (!st.current || savingGame) return; // 두 번 눌러도 한 번만 저장
+  savingGame = true;
+  try { await saveGameNow(again); } finally { savingGame = false; }
+}
+async function saveGameNow(again) {
   const { id, game } = st.current;
   const s = computeState(game);
   const record = toRecord(game, { id, date: new Date().toISOString(), includeInStats: s.status === 'abandoned' ? st.includeAbandoned : true });
   const secs = V.gameSeconds(st.current);
   if (secs !== null) record.durationSec = secs;
   await db.put('records', record);
-  st.records.push(record);
+  if (!st.records.some((r) => r.id === id)) st.records.push(record);
   st.current = null;
   if (again) {
     // 같은 선수·순서·목표로 새 판 시작
     toast('저장했습니다. 새로 시작합니다.');
-    return beginGame(createGame({ mode: game.mode, discipline: game.discipline, players: game.players, options: game.options, practice: game.practice }), { replace: true });
+    // 선공을 바꿨던 판이면 처음 앉은 자리 순서로 돌려서 칸 위치가 바뀌지 않게
+    const players = game.seats ? game.seats.map((sid) => game.players.find((p) => p.id === sid)).filter(Boolean) : game.players;
+    return beginGame(createGame({ mode: game.mode, discipline: game.discipline, players: players.length === game.players.length ? players : game.players, options: game.options, practice: game.practice }), { replace: true });
   }
   await saveCurrent();
   st.recordId = id;
@@ -290,7 +340,7 @@ async function saveGame({ again = false } = {}) {
 }
 
 async function discardCurrent() {
-  if (!confirm('진행 중인 경기를 저장하지 않고 버릴까요? 되돌릴 수 없습니다.')) return;
+  if (!confirm('진행 중인 경기를 저장하지 않고 초기화할까요? 되돌릴 수 없습니다.')) return;
   st.current = null;
   await saveCurrent();
   go('home', { replace: true });
@@ -417,9 +467,9 @@ const SETTERS = {
   inningLimitResult(v) { st.setup.inningLimitResult = v; },
   finish3c(v) { st.setup.finish3c = v === 'true'; },
   foulEndsTurn(v) { st.setup.foulEndsTurn = v === 'true'; },
+  'theme-mode'(v) { setTheme({ mode: v }); },
   'shot-on'(v) { shotTarget().on = v === 'true'; },
   'shot-secs'(v) { shotTarget().seconds = Number(v); },
-  'shot-reset'(v) { shotTarget().reset = v; },
   'shot-expire'(v) { shotTarget().onExpire = v; },
   'voice-enabled'(v) { setVoice({ enabled: v === 'true' }); },
   'pr-discipline'(v) { st.practiceSetup.discipline = v; },
@@ -446,6 +496,7 @@ app.addEventListener('click', async (e) => {
       if (st.current.shot) { st.current = { ...st.current, shot: freshShot(Date.now()) }; saveCurrent(); }
       return go('board');
     case 'discard-current': return discardCurrent();
+    case 'theme-preset': setTheme({ colors: PRESETS[Number(d.i)].slice(1) }); return render();
     // 점수판
     case 'act': return act(d.a);
     case 'undo': return doUndo();
@@ -457,8 +508,14 @@ app.addEventListener('click', async (e) => {
       saveCurrent();
       return paintShot();
     }
-    case 'menu': st.showMenu = true; return render();
-    case 'close-menu': st.showMenu = false; return render();
+    case 'menu':
+      st.showMenu = true;
+      pauseShotForMenu(true);
+      return render();
+    case 'close-menu':
+      st.showMenu = false;
+      pauseShotForMenu(false);
+      return render();
     case 'save-game': return saveGame();
     case 'save-again': return saveGame({ again: true });
     case 'voice-quick': setVoice({ enabled: !st.voice.enabled }); toast(`음성 안내를 ${st.voice.enabled ? '켰' : '껐'}습니다.`); return render();
@@ -519,6 +576,12 @@ app.addEventListener('input', (e) => {
       return;
     }
     case 'pr-score': st.practiceSetup.targetScore = intOrNull(el.value); return;
+    case 'theme-color': { // 색을 고르는 동안 바로 보여 줌(저장은 다 고른 뒤 change에서)
+      const colors = [...normalizeTheme(st.display).colors];
+      colors[i] = el.value;
+      setTheme({ colors }, { save: false });
+      return;
+    }
     case 'shot-secs': {
       shotTarget().seconds = Number(el.value);
       app.querySelectorAll('.chips [data-k="shot-secs"]').forEach((b) => b.classList.toggle('on', b.dataset.v === el.value));
@@ -531,6 +594,12 @@ app.addEventListener('change', async (e) => {
   const el = e.target;
   const i = Number(el.dataset.i);
   switch (el.dataset.ch) {
+    case 'theme-color': {
+      const colors = [...normalizeTheme(st.display).colors];
+      colors[i] = el.value;
+      setTheme({ colors });
+      return render(); // 미리 만든 색 표시(on) 다시 그림
+    }
     case 'slot-player': {
       const slot = st.setup.slots[i];
       const v = el.value;
@@ -593,6 +662,7 @@ app.addEventListener('change', async (e) => {
 // 블루투스 키보드·리모컨용 단축키 (스페이스 +1, 2 +2, - 이번 차례 -1, Enter 차례, Backspace 되돌리기)
 document.addEventListener('keydown', (e) => {
   if (st.view !== 'board' || !st.current || st.showMenu) return;
+  if (e.repeat) return; // 키를 누르고 있어도 한 번만
   if (e.target.closest?.('input, select, textarea')) return;
   if (e.key === 'Backspace') { e.preventDefault(); return doUndo(); }
   if (e.key === 's' || e.key === 'S') { e.preventDefault(); return swapFirst(); }
@@ -681,6 +751,7 @@ async function init() {
     Object.assign(st, { players, records, resets, current });
     st.voice = { ...DEFAULT_VOICE, ...(voice ?? {}) };
     st.display = { ...st.display, ...(display ?? {}) };
+    applyTheme();
     st.shotPrefs = { ...st.shotPrefs, ...(shotPrefs ?? {}) };
     st.mascot = { ...st.mascot, ...(mascotPrefs ?? {}) };
     speaker.configure(st.voice);

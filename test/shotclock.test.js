@@ -10,7 +10,7 @@ const cfg = { seconds: 40, reset: 'turn', onExpire: 'alert' };
 test('이닝 제한시간 설정: 기본은 없음, 5~600초만 허용, 연습에도 쓸 수 있음', () => {
   assert.equal(createGame({ mode: 'match', discipline: '3c', players: [A, B] }).options.shotClock, null);
   const g = createGame({ mode: 'match', discipline: '3c', players: [A, B], options: { shotClock: { seconds: 45 } } });
-  assert.deepEqual(g.options.shotClock, { seconds: 45, reset: 'turn', onExpire: 'alert' });
+  assert.deepEqual(g.options.shotClock, { seconds: 45, reset: 'score', onExpire: 'alert' });
   assert.throws(() => createGame({ mode: 'match', discipline: '3c', players: [A, B], options: { shotClock: { seconds: 3 } } }), /5~600초/);
   assert.throws(() => createGame({ mode: 'match', discipline: '3c', players: [A, B], options: { shotClock: { seconds: 40.5 } } }), /5~600초/);
   assert.throws(() => createGame({ mode: 'match', discipline: '3c', players: [A, B], options: { shotClock: { seconds: 40, onExpire: 'x' } } }), /올바르지/);
@@ -49,8 +49,10 @@ test('남은 시간 "20초", "10초" 안내와 "시간 초과"는 한 번씩만'
 test('시간을 처음부터 다시 재는 때: 차례 넘김·되돌리기, "득점할 때마다"면 득점도', () => {
   assert.equal(resetsShot(ACTIONS.TURN, cfg), true);
   assert.equal(resetsShot('undo', cfg), true);
-  assert.equal(resetsShot(ACTIONS.SCORE, cfg), false);
-  assert.equal(resetsShot(ACTIONS.SCORE2, { ...cfg, reset: 'score' }), true);
-  assert.equal(resetsShot(ACTIONS.MINUS, { ...cfg, reset: 'score' }), false);
+  // 득점(+1·+2·4구 마무리)은 예전 설정(reset: 'turn')이어도 시간을 다시 잼
+  assert.equal(resetsShot(ACTIONS.SCORE, cfg), true);
+  assert.equal(resetsShot(ACTIONS.SCORE2, cfg), true);
+  assert.equal(resetsShot(ACTIONS.FINISH, cfg), true);
+  assert.equal(resetsShot(ACTIONS.MINUS, cfg), false);
   assert.equal(resetsShot(ACTIONS.TURN, null), false);
 });
