@@ -24,3 +24,9 @@ test('앱 코드가 불러오는 파일이 모두 오프라인 목록에 있음'
     assert.ok(sw.includes(`'src/app/${m[1]}'`), `src/app/${m[1]}이 SHELL에 없습니다`);
   }
 });
+
+test('새 버전 설치 때 브라우저에 남은 예전 파일을 쓰지 않음(서버에서 새로 받음)', () => {
+  assert.match(sw, /cache: 'reload'/);
+  assert.match(sw, /cache\.addAll\(SHELL\.map\(fresh\)\)/);
+  assert.doesNotMatch(sw, /cache\.addAll\(SHELL\)/);
+});
