@@ -231,16 +231,20 @@ test('원본 경기 객체는 바뀌지 않음', () => {
   assert.equal(g.actions.length, 0);
 });
 
-test('선공 바꾸기: 첫 동작 전에만, 차례 순서를 한 칸씩 돌리고 칸 자리는 그대로', async () => {
+test('선공 바꾸기: 첫 동작 전에만, 차례 순서를 한 칸씩 돌리고 선수 칸도 함께 옮겨 왼쪽이 늘 선공', async () => {
   const { rotateFirst, canRotateFirst, seatOrder } = await import('../src/engine.js');
   const g0 = createGame({ mode: 'match', discipline: '3c', players: [
     { id: 'a', name: '가', target: 10 }, { id: 'b', name: '나', target: 10 }, { id: 'c', name: '다', target: 10 }] });
   assert.equal(canRotateFirst(g0), true);
   const g1 = rotateFirst(g0);
   assert.deepEqual(g1.players.map((p) => p.id), ['b', 'c', 'a']);
-  assert.deepEqual(g1.seats, ['a', 'b', 'c']);
+  assert.equal(g1.seats, undefined);
   assert.equal(computeState(g1).current, 0); // 새 선공(나)부터
-  assert.deepEqual(seatOrder(g1), [2, 0, 1]); // 화면 칸: 가(3번째 차례), 나, 다
+  assert.deepEqual(seatOrder(g1), [0, 1, 2]); // 화면 칸도 나, 다, 가 순서 = 왼쪽 칸이 선공
+  // 예전 버전이 남긴 seats는 선공을 다시 바꾸면 지워지고, 남아 있는 동안은 그 자리대로 보여 줌
+  const old = { ...g1, seats: ['a', 'b', 'c'] };
+  assert.deepEqual(seatOrder(old), [2, 0, 1]);
+  assert.equal(rotateFirst(old).seats, undefined);
   const g3 = rotateFirst(rotateFirst(g1));
   assert.deepEqual(g3.players.map((p) => p.id), ['a', 'b', 'c']); // 한 바퀴 돌면 처음대로
   assert.deepEqual(seatOrder(g0), [0, 1, 2]);

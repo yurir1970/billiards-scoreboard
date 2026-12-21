@@ -329,7 +329,7 @@ async function saveGameNow(again) {
   if (again) {
     // 같은 선수·순서·목표로 새 판 시작
     toast('저장했습니다. 새로 시작합니다.');
-    // 선공을 바꿨던 판이면 처음 앉은 자리 순서로 돌려서 칸 위치가 바뀌지 않게
+    // 지난 판과 같은 칸 순서(왼쪽이 선공). 예전 버전 경기는 seats(앉은 자리) 순서로
     const players = game.seats ? game.seats.map((sid) => game.players.find((p) => p.id === sid)).filter(Boolean) : game.players;
     return beginGame(createGame({ mode: game.mode, discipline: game.discipline, players: players.length === game.players.length ? players : game.players, options: game.options, practice: game.practice }), { replace: true });
   }

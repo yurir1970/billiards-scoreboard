@@ -120,15 +120,16 @@ export function canRotateFirst(game) {
 
 /**
  * 선공 바꾸기: 차례 순서를 한 칸 돌립니다(김→이→박 ⇒ 이→박→김).
- * 칸이 앉은 자리는 그대로 두도록 처음 순서를 seats(선수 id 목록)에 남겨 둡니다.
+ * 선수 칸도 차례 순서대로 함께 옮겨져, 언제나 왼쪽(세로 화면은 맨 위) 칸이 선공입니다(2026-12-21).
+ * 예전 버전이 남긴 seats(처음 앉은 자리)는 지웁니다.
  */
 export function rotateFirst(game) {
   if (!canRotateFirst(game)) throw new Error('선공은 첫 동작 전에만 바꿀 수 있습니다.');
-  const seats = game.seats ?? game.players.map((p) => p.id);
-  return { ...game, seats, players: [...game.players.slice(1), game.players[0]] };
+  const { seats: _old, ...rest } = game;
+  return { ...rest, players: [...game.players.slice(1), game.players[0]] };
 }
 
-/** 화면에 칸을 놓을 순서: 차례 순서의 번호(players 안의 위치) 목록. seats가 없으면 차례 순서 그대로 */
+/** 화면에 칸을 놓을 순서: 차례 순서의 번호(players 안의 위치) 목록. 지금은 언제나 차례 순서 그대로이고, seats는 예전 버전(v8~v10)에서 시작한 경기를 그대로 보여 주려고만 씀 */
 export function seatOrder(game) {
   const idx = game.players.map((_, i) => i);
   if (!game.seats) return idx;
